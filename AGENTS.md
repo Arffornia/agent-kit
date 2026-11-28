@@ -37,9 +37,8 @@ jq . plugins/arffornia/hooks/hooks.json templates/.claude/settings.json >/dev/nu
   libraries. Existing other names (`docs`, `agent-kit`, `ops`, `.github`, `keycloak-theme-arffornia`,
   `minecraft-oauth`) stay as they are; never rename a repo. Brian creates repos; propose the name.
 - English. Conventional Commits (`feat(hooks): …`, `fix(templates): …`), one concern per PR.
-  Agents open their PRs themselves (after `make check` and the end-of-task review) and merge
-  only PRs of a chantier Brian approved on the review stack, through the chantier merge script
-  ([docs/WORKFLOW.md](docs/WORKFLOW.md)). Commit trailers and PR footer as in the session standards.
+  Agents open their PRs themselves (after `make check` and the end-of-task review).
+  Agents may merge their own PRs (squash) after CI is green and an agent review found no blocking issue. Agents never tag, release, push to main directly, or change production. Commit trailers and PR footer as in the session standards.
 - Read the current Claude Code docs before changing a hook, setting or plugin file
   (https://code.claude.com/docs/en/hooks, /plugins-reference, /settings, /memory); use the
   exact documented formats and validate.
@@ -53,7 +52,7 @@ jq . plugins/arffornia/hooks/hooks.json templates/.claude/settings.json >/dev/nu
   pushes, publishes, deletes or releases sets `disable-model-invocation: true`. One owner-approved
   exception: `harness-feedback` opens or comments `harness-feedback` issues in this repo, marked
   `<!-- side-effect-approved: … -->` so the lint accepts it; any new exception needs Brian's OK. Nothing tells
-  an agent to merge, tag, release, push to `main` or touch secrets.
+  an agent to tag, release, push to `main`, touch secrets or change production.
 - Keep the marketplace entry `name` and `plugin.json` `name` identical (`arffornia`).
 - A template change is a change in every repo that adopts it next: say so in the PR.
 - No AI review in CI and no API key or OAuth token anywhere: review runs in the session

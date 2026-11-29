@@ -30,7 +30,6 @@
       "Read(~/.claude/.credentials.json)",
       "Read(~/.git-credentials)",
       "Read(~/.config/gcloud/**)",
-      "Bash(gh pr merge *)",
       "Bash(gh release *)",
       "Bash(gh secret *)",
       "Bash(gh repo delete *)",

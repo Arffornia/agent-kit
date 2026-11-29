@@ -16,8 +16,9 @@ Arffornia specifics.
 
 Rules:
 - **Merge authority.** Agents merge only PRs listed in an approved chantier, in its order, via
-  the merge plan (it refuses without the approval label). `gh pr merge` by hand stays blocked
-  by the guard.
+  the merge plan (it refuses without the approval label). The guard blocks `gh pr merge`, its `--admin`
+  form and the API merge endpoints only for TheGostsniperfr/infra (target repo or cwd), because
+  Argo CD syncs its main straight to production. It allows them in every other repo.
 - **Lockfile-only security bumps** are the one exception (Brian, 2026-11-01). An agent may
   merge one without a card when all of these hold:
   - the PR fixes a published security advisory;

@@ -121,8 +121,35 @@ check_push() { # words after "push"
   done
 }
 
+INFRA_REPO="thegostsniperfr/infra"
+
+repo_slug_of_dir() { # <dir> -> owner/repo of origin, lowercased
+  git -C "$1" remote get-url origin 2>/dev/null \
+    | sed -E 's#^(git@|ssh://git@|https?://)[^/:]+[:/]##; s#\.git$##; s#/$##' | tr '[:upper:]' '[:lower:]'
+}
+
+# is_infra_target <gh words...>: the repo a merge command acts on is infra. The target is the
+# explicit -R/--repo, a PR URL or a repos/<owner>/<repo>/ API path; otherwise gh falls back to
+# GH_REPO, then the checkout it runs in. The checkout counts too, even with an explicit target.
+is_infra_target() {
+  local w prev="" slug
+  [ "$(repo_slug_of_dir "$seg_dir")" = "$INFRA_REPO" ] && return 0
+  [ "$(printf '%s' "${seg_gh_repo:-${GH_REPO:-}}" | sed -E 's#^https?://[^/]+/##; s#^github\.com/##' | tr '[:upper:]' '[:lower:]')" = "$INFRA_REPO" ] && return 0
+  for w in "$@"; do
+    w="$(printf '%s' "${w//[\'\"]/}" | tr '[:upper:]' '[:lower:]')"
+    case "$prev" in -r|--repo) slug="$w" ;; *) slug="" ;; esac
+    case "$w" in --repo=*) slug="${w#--repo=}" ;; esac
+    case "$w" in *github.com/*/*) slug="$(printf '%s' "$w" | sed -E 's#^.*github\.com/([^/]+/[^/]+).*#\1#')" ;; esac
+    case "$w" in repos/*/*|/repos/*/*) slug="$(printf '%s' "${w#/}" | cut -d/ -f2-3)" ;; esac
+    slug="${slug#https://}"; slug="${slug#github.com/}"; slug="${slug%.git}"
+    [ "$slug" = "$INFRA_REPO" ] && return 0
+    prev="$w"
+  done
+  return 1
+}
+
 check_segment() { # one simple command
-  local seg="$1" words=() w cmd i
+  local seg="$1" words=() w cmd i seg_gh_repo=""
   # shellcheck disable=SC2206
   read -r -a words <<<"$seg" || true
   [ "${#words[@]}" -gt 0 ] || return 0
@@ -131,7 +158,7 @@ check_segment() { # one simple command
   while [ "$i" -lt "${#words[@]}" ]; do
     w="${words[$i]}"
     case "$w" in
-      *=*) case "$w" in -*) break;; esac; i=$((i+1)) ;;
+      *=*) case "$w" in -*) break;; GH_REPO=*) seg_gh_repo="${w#GH_REPO=}"; seg_gh_repo="${seg_gh_repo//[\'\"]/}" ;; esac; i=$((i+1)) ;;
       sudo|env|command|time|nohup|exec|builtin|then|do|else|if|while|'{'|'!'|xargs) i=$((i+1)) ;;
       *) break ;;
     esac
@@ -179,11 +206,27 @@ check_segment() { # one simple command
     return 0
   fi
 
+  if [ "$cmd" = cd ] || [ "$cmd" = pushd ]; then
+    local to="${words[1]:-$HOME}"
+    to="${to//[\'\"]/}"
+    case "$to" in "~"*) to="$HOME${to#\~}" ;; /*) ;; *) to="$seg_dir/$to" ;; esac
+    [ -d "$to" ] && seg_dir="$to"
+    return 0
+  fi
+
   if [ "$cmd" = gh ]; then
     case " ${words[*]} " in
-      *" pr merge "*|*"/merge "*|*" release create "*|*" release upload "*|*" release delete "*|*" repo delete "*|*" repo edit "*|*" secret "*)
-        block "merging, releasing, repo settings and secrets are the maintainer's actions." \
-          "open or update the PR and say in your report what the maintainer should merge or release." ;;
+      *" release create "*|*" release upload "*|*" release delete "*|*" repo delete "*|*" repo edit "*|*" secret "*)
+        block "releasing, repo settings and secrets are the maintainer's actions." \
+          "open or update the PR and say in your report what the maintainer should release or change." ;;
+      *mergePullRequest*|*enablePullRequestAutoMerge*|*mergeBranch*)
+        block "a GraphQL merge mutation names the PR by node id, so the guard cannot tell whether it targets infra." \
+          "use \`gh pr merge <n> -R <owner>/<repo>\` (allowed outside infra)." ;;
+      *" pr merge "*|*"/merge "*|*"/merges "*)
+        if is_infra_target "${words[@]}"; then
+          block "infra's main is synced by Argo CD straight to production; only the maintainer merges there." \
+            "open or update the PR and say in your report what the maintainer should merge."
+        fi ;;
     esac
     return 0
   fi
@@ -221,6 +264,7 @@ case "$tool" in
     [ -n "$cmd" ] || exit 0
     # Split on ; && || | and newlines; also look inside $( ) roughly by dropping the markers.
     segs="$(printf '%s\n' "$cmd" | tr ';|&`()' '\n\n\n\n\n\n' | sed 's/^[[:space:]]*\$*//')"   # portable-ok (|& is data here)
+    seg_dir="$(work_dir)"
     while IFS= read -r seg; do
       check_segment "$seg"
     done <<<"$segs"

@@ -22,7 +22,7 @@ session** at the end of the task (no AI review in CI, no API key or OAuth token 
 plugins/arffornia/
   .claude-plugin/plugin.json      plugin "arffornia"
   skills/  agents/                workflows and independent reviewers (see SKILLS.md)
-  hooks/hooks.json                SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop, PreCompact, SessionEnd
+  hooks/hooks.json                SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop, SubagentStop, PreCompact, SessionEnd
   scripts/                        the hook scripts (portable bash), review-stamp.sh, tests/run.sh + tests/portability.sh
 templates/                        what a repo copies to adopt the harness
 cloud/setup.sh                    cloud environment setup script (warm toolchains and caches)
@@ -85,7 +85,7 @@ lint: ; $(if $(FILE),php -l $(FILE),composer validate)
 | Issue context | `UserPromptSubmit` hook | Say `#12` and the issue's title, labels and acceptance criteria are already in context |
 | Guards | `PreToolUse` hook + deny rules + sandbox | No force-push, no push to `main`, no `reset --hard` on a dirty tree, no hand-edited lockfiles or generated files, no secret reads; each block says what to do instead |
 | Per-file feedback | `PostToolUse` hook | Format + lint the edited file, findings returned at once |
-| Verify gate | `Stop` hook | `make check` must pass before the agent stops (cached per tree); docs and PROGRESS.md reminders |
+| Verify gate | `Stop` + `SubagentStop` hooks | `make check` must pass before the agent or a subagent stops, in every repo it touched (cached per tree); docs and PROGRESS.md reminders |
 | End-of-task review | `Stop` hook review gate + `/arffornia:review` | The session changed code, diff ≥ 10 code lines, no review stamp for the tree → the agent runs parallel finders and independent verifiers, confirmed findings only, max 3 rounds |
 | Improvement loop | `prompt-signals.sh`, guard hint, `/arffornia:harness-feedback`, `/arffornia:learning-card` | Corrections and friction become `harness-feedback` issues with a patch; a weekly run makes the PR; state-of-the-art finds become learning cards |
 | Handoff | `PreCompact` + `SessionEnd` hooks, `templates/PROGRESS.md`, `templates/docs/exec-plans/` | State survives compaction and session ends; never auto-committed |

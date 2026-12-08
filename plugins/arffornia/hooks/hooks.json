@@ -1,5 +1,5 @@
 {
-  "description": "Arffornia harness: repo-state card at start, issue context and correction hints on prompts, guards before tools, format+lint after edits, make check + in-session review gate at stop, automatic PROGRESS.md handoff.",
+  "description": "Arffornia harness: repo-state card at start, issue context and correction hints on prompts, guards before tools, format+lint after edits, touched-repo tracking, make check + in-session review gate at Stop and SubagentStop (repo resolved from each tool's target, so multi-repo root sessions are gated too), automatic PROGRESS.md handoff.",
   "hooks": {
     "SessionStart": [
       {
@@ -31,12 +31,25 @@
         "hooks": [
           { "type": "command", "command": "bash", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/post-edit.sh"], "timeout": 90, "statusMessage": "Formatting and linting the edited file" }
         ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          { "type": "command", "command": "bash", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/track.sh"], "timeout": 10 }
+        ]
       }
     ],
     "Stop": [
       {
         "hooks": [
           { "type": "command", "command": "bash", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/stop.sh"], "timeout": 1800, "statusMessage": "Running make check and the review gate before finishing" }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "bash", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/subagent-stop.sh"], "timeout": 1800, "statusMessage": "Running make check and the review gate on the repos the subagent changed" }
         ]
       }
     ],

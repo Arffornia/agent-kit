@@ -34,7 +34,7 @@ flowchart TB
     A["3. Subagents<br/>review-finder · review-verifier · test-writer · verifier … (independent judges)"]
   end
   subgraph Sensors["Sensors (feedback: after the agent acts)"]
-    H["4. Hooks<br/>PreToolUse guard · PostToolUse fmt+lint · Stop: make check gate, then review gate<br/>PreCompact / SessionEnd handoff · correction hints"]
+    H["4. Hooks<br/>PreToolUse guard · PostToolUse fmt+lint, touched repos · Stop / SubagentStop: make check gate, then review gate<br/>PreCompact / SessionEnd handoff · correction hints"]
     CI["5. CI (deterministic only)<br/>make check · architecture guards · gitleaks · ADR lint · mutation nightly"]
   end
   subgraph Entropy["Entropy control and measurement"]
@@ -65,7 +65,7 @@ All hooks ship with the plugin, so a repo gets them by enabling `arffornia@agent
 `.claude/settings.json` stays small. Each script is portable bash (macOS bash 3.2 and Linux),
 does nothing quietly when a tool (`git`, `jq`, `gh`, `make`) is missing or when it runs
 outside a git repo, and keeps its state in `.git/claude-harness/` (never in the work tree,
-except PROGRESS.md).
+except PROGRESS.md); the only exception is the per-session touched-repo list (`track.sh`).
 
 | Event | Script | Behaviour | Budget |
 |---|---|---|---|
@@ -73,11 +73,29 @@ except PROGRESS.md).
 | `UserPromptSubmit` | `issue-context.sh` | For `#12`, `Repo#12` or `Owner/Repo#12` (max 3): title, state, labels, milestone and the "Acceptance criteria" section, cached 30 min. Issue text is marked as data | < 0.1 s cached |
 | `UserPromptSubmit` | `prompt-signals.sh` | When the prompt looks like a correction of how the agent works (English or French: "no, I said…", "non, je t'ai dit…"), adds one line: address it, then record the lesson with `harness-feedback` if the harness should have prevented it | < 0.05 s |
 | `PreToolUse` (Bash, Edit, Write, NotebookEdit, Read) | `guard.sh` | Blocks force-push, push to `main`/`master` (explicit or implied), deleting remote branches, pushing tags, `git reset --hard` / `checkout .` / `clean -f` on a dirty tree, `gh pr merge` (and its `--admin` and API forms) on the infra repo, whose main Argo CD syncs to production, GraphQL merge mutations anywhere, releases / secrets / repo settings, hand edits to lockfiles and generated paths, and reading or copying secret-like files. Every block says why and what to do instead. From the second identical block in a session it also asks for a `harness-feedback` record | < 0.1 s |
+| `PostToolUse` (Edit, Write, MultiEdit, NotebookEdit, Bash) | `track.sh` | Records the repo root each agent changed, per session and agent (`main` or the subagent's `agent_id`), in `${XDG_STATE_HOME:-~/.local/state}/arffornia-harness/<session>/<agent>.touched`. Bash: each segment that looks like it writes (`git commit`, `sed -i`, `>`, `mv`, `make`, anything not on a read-only list), in the dir its `cd` / `git -C` names. Session dirs older than 7 days are pruned | < 0.1 s |
 | `PostToolUse` (Edit, Write) | `post-edit.sh` | Formats then lints only the edited file: `make fmt FILE=` / `make lint FILE=` when the Makefile recipe uses `$(FILE)`, else per-stack fallbacks if installed. Findings go back to Claude, capped at 25 lines | tool time |
 | `Stop` | `stop.sh` | 1. **Check gate**: if the branch has changes, `make check` must pass (cached per tree). 2. **Review gate**: if this session changed the work tree (vs the tree SessionStart recorded), the branch changes ≥ 10 lines of code, and the current tree has no review stamp, block once with "run the arffornia:review skill" (see below). 3. Once per change set: docs reminder and PROGRESS.md reminder | `make check` time, ~50 ms for the review gate |
+| `SubagentStop` | `subagent-stop.sh` | The same two gates (`gates.sh`) over every repo the stopping subagent touched; the review block tells it to run the review skill with `cd <repo> &&`. Blocks with `{"decision":"block"}`, once per tree state | `make check` time |
 | `PreCompact`, `SessionEnd` | `handoff.sh` | Appends an automatic entry to PROGRESS.md: date, branch, commits ahead, uncommitted files, TODO/FIXME lines added on the branch. Skips duplicates, keeps the last 5, never commits | < 0.1 s |
 
-`plugins/arffornia/scripts/tests/run.sh` exercises every script in a throwaway repo (130 cases),
+### Multi-repo root sessions
+
+Hook input `cwd` is the directory the session started in, for subagents too, even after
+`cd repo && ...`. Brian starts sessions at the workspace root, which holds many repos and
+worktrees but is not a repo itself. So the hooks resolve the repo from the tool's **target**:
+the edited or read file's directory, or the directory a Bash command's leading `cd <dir>` or
+`git -C <dir>` names; `cwd` is only the fallback. At the root, `session-start.sh` prints a short
+workspace card (newest `ops/handoff-*.md`, the root `CLAUDE.md`) instead of a repo card, and
+`stop.sh` gates the repos the main agent touched. At the root and in a repo, the main Stop then
+lists once the repos subagents changed that still have no review stamp for their current tree.
+The "asked once per tree" marker is per agent, so a subagent that ignores its review request
+does not silence the main agent's. The review baseline (the tree "as the
+session found it") is recorded by `guard.sh` before the first change to each repo. The Bash
+write detection is a heuristic that errs towards recording: a false hit only costs a cached gate
+run on an unchanged tree.
+
+`plugins/arffornia/scripts/tests/run.sh` exercises every script in a throwaway repo (171 cases),
 and `tests/portability.sh` rejects bash 4 and GNU-only constructs. The kit's CI runs both on
 Linux x86_64, Linux arm64 and macOS arm64 with the system `/bin/bash` 3.2.
 

@@ -272,7 +272,9 @@ case "$tool" in
     done <<<"$segs"
     # Allowed: remember each repo it may change as this session found it (review gate baseline).
     while IFS= read -r d; do
-      [ -n "$d" ] && ( cd "$d" 2>/dev/null && record_session_tree ) || :
+      [ -n "$d" ] || continue
+      ( cd "$d" 2>/dev/null && record_session_tree ) || :
+      record_agent_start "$d"
     done <<EOF_DIRS
 $(bash_modified_dirs "$cmd" "$(work_dir)")
 EOF_DIRS
@@ -281,7 +283,9 @@ EOF_DIRS
     f="$(json_get .tool_input.file_path)"
     [ -n "$f" ] || f="$(json_get .tool_input.notebook_path)"
     [ -n "$f" ] && check_generated "$f"
-    ( cd "$(target_dir)" 2>/dev/null && record_session_tree ) || :
+    d="$(target_dir)"
+    ( cd "$d" 2>/dev/null && record_session_tree ) || :
+    record_agent_start "$d"
     ;;
   Read)
     f="$(json_get .tool_input.file_path)"

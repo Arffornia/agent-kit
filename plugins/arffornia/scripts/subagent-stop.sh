@@ -15,7 +15,13 @@ have git || exit 0
 list="$(touched_file)" || exit 0
 [ -f "$list" ] || exit 0
 
-gate_repos "$(json_get .stop_hook_active)" "$list"
+# Only the repos this agent changed (vs the tree before its first change): readers pass.
+changed="$(mktemp "${TMPDIR:-/tmp}/arffornia-sub.XXXXXX")" || exit 0
+trap 'rm -f "$changed"' EXIT
+while IFS= read -r r; do
+  [ -n "$r" ] && agent_changed "$r" && printf '%s\n' "$r" >> "$changed"
+done < "$list"
+gate_repos "$(json_get .stop_hook_active)" "$changed"
 reason="$GATE_BLOCK"
 [ -n "$REVIEW_NOTE" ] && reason="${reason:+$reason
 

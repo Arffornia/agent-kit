@@ -334,7 +334,7 @@ wj() { # <tool> <tool_input json> [agent_id] -> hook input from the root
   jq -nc --arg c "$W" --arg t "$1" --argjson i "$2" --arg a "${3:-}" \
     '{session_id:"sw",cwd:$c,tool_name:$t,tool_input:$i} + (if $a == "" then {} else {agent_id:$a} end)'
 }
-mruns() { wc -l < "$M/.runs" 2>/dev/null | tr -d ' ' || echo 0; }
+mruns() { if [ -f "$M/.runs" ]; then wc -l < "$M/.runs" | tr -d ' '; else echo 0; fi; }
 
 wh session-start.sh "{\"cwd\":\"$W\",\"source\":\"startup\"}"
 ctx | grep -q 'multi-repo root, not a git repo: 1 repos' && ok "root session: workspace card" || ko "workspace card" "$OUT"
@@ -370,6 +370,10 @@ wh track.sh "$(wj Bash "$(jq -nc --arg c "git -C $M commit -qm x" '{command:$c}'
 rm -f "$SD/a2.touched" "$M/src/y.txt"
 
 # SubagentStop.
+wh guard.sh "$(wj Bash "$(jq -nc --arg c "cd $M && bash -c true" '{command:$c}')" a3)"
+wh track.sh "$(wj Bash "$(jq -nc --arg c "cd $M && bash -c true" '{command:$c}')" a3)"
+wh subagent-stop.sh "{\"session_id\":\"sw\",\"agent_id\":\"a3\",\"cwd\":\"$W\",\"stop_hook_active\":false}"
+[ -f "$SD/a3.touched" ] && [ -z "$OUT" ] && [ "$(mruns)" = 0 ] && ok "SubagentStop: a subagent that left the tree unchanged is not gated" || ko "subagent reader" "out=$OUT runs=$(mruns)"
 sub() { wh subagent-stop.sh "{\"session_id\":\"sw\",\"agent_id\":\"${1:-a1}\",\"cwd\":\"$W\",\"stop_hook_active\":${2:-false}}"; }
 sub
 printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && printf '%s' "$OUT" | grep -q 'arffornia:review' && printf '%s' "$OUT" | grep -qF "cd $MT &&" \

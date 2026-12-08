@@ -192,6 +192,32 @@ record_touched() {
   return 0
 }
 
+# record_agent_start <dir>: for a subagent, the tree of <dir>'s repo before its first change
+# (first record per repo wins), so SubagentStop skips agents that only read (review finders,
+# verifiers) even when a command of theirs looked like a write.
+record_agent_start() {
+  local root f t
+  [ -n "$(json_get .agent_id)" ] || return 0
+  root="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 0
+  f="$(touched_file)" || return 0
+  f="${f%.touched}.start"
+  [ -f "$f" ] && awk -F '\t' -v r="$root" '$1 == r { found = 1 } END { exit !found }' "$f" && return 0
+  mkdir -p "$(dirname "$f")" 2>/dev/null || return 0
+  t="$(cd "$root" && snapshot_tree)" || return 0
+  printf '%s\t%s\n' "$root" "$t" >> "$f" 2>/dev/null || :
+  return 0
+}
+# agent_changed <root>: the repo's tree differs from this agent's start record (true without one).
+agent_changed() {
+  local f start cur
+  f="$(touched_file)" || return 0
+  f="${f%.touched}.start"
+  start="$(awk -F '\t' -v r="$1" '$1 == r { print $2; exit }' "$f" 2>/dev/null || true)"
+  [ -n "$start" ] || return 0
+  cur="$(cd "$1" && snapshot_tree)" || return 0
+  [ "$cur" != "$start" ]
+}
+
 # seg_modifies <segment>: does this simple command look like it writes files? Unsure means yes:
 # a false yes only costs a gate run on an unchanged tree.
 seg_modifies() {

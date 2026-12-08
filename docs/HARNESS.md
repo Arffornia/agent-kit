@@ -98,7 +98,7 @@ session found it") is recorded by `guard.sh` before the first change to each rep
 write detection is a heuristic that errs towards recording: a false hit only costs a cached gate
 run on an unchanged tree.
 
-`plugins/arffornia/scripts/tests/run.sh` exercises every script in a throwaway repo (186 cases),
+`plugins/arffornia/scripts/tests/run.sh` exercises every script in a throwaway repo (188 cases),
 and `tests/portability.sh` rejects bash 4 and GNU-only constructs. The kit's CI runs both on
 Linux x86_64, Linux arm64 and macOS arm64 with the system `/bin/bash` 3.2.
 

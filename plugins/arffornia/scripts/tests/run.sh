@@ -437,6 +437,8 @@ cat > "$H/procs" <<'EOF_P'
 108 1 60 512000 1 python3 imagegen.py
 110 100 9000 4000 1 bash /nix/store/x-mcp/bin/mcp-wrapper
 111 110 9000 40000 1 node server.js
+112 100 900 4000 1 /bin/bash -c make y
+113 112 900 4000 1 Xvfb :101
 EOF_P
 printf '#!/usr/bin/env bash\nprintf "arf-imagegen.service loaded active running image stack\\n"\n' > "$H/systemctl"; chmod +x "$H/systemctl"
 hy() { # <script> <json>: run with the fixture
@@ -447,7 +449,7 @@ hy() { # <script> <json>: run with the fixture
 hy stop.sh '{"session_id":"hy1","cwd":"/","stop_hook_active":false}' "$H/systemctl"
 r="$(printf '%s' "$OUT" | jq -r '.reason // empty')"
 printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && printf '%s' "$r" | grep -qF 'pid 104, 15 min, 878 MB: java' \
-  && printf '%s' "$r" | grep -qF 'pid 105, 120 min' && printf '%s' "$r" | grep -qF 'pid 108, 1 min, 500 MB' \
+  && printf '%s' "$r" | grep -qF 'pid 105, 120 min' && printf '%s' "$r" | grep -qF 'pid 113, 15 min' && printf '%s' "$r" | grep -qF 'pid 108, 1 min, 500 MB' \
   && printf '%s' "$r" | grep -qF 'systemd user unit arf-imagegen.service' && printf '%s' "$r" | grep -qF 'Stop them or say why they must keep running' \
   && printf '%s' "$r" | grep -q 'docker compose down' && ok "Stop blocks with the session's stray processes and arf-* units" || ko "hygiene stop" "$OUT"
 ! printf '%s' "$r" | grep -qE 'pid (100|101|102|103|106|107|110|111),' && ok "hygiene skips claude, MCP servers (also behind a shell wrapper), waiting tool shells, other sessions, young small processes" || ko "hygiene exclusions" "$r"
@@ -466,6 +468,12 @@ OUT="$(printf '{"session_id":"hy3","cwd":"/"}' | ARFFORNIA_NO_PROC_CHECK=1 CLAUD
 sed 's/^100 1 9000 400000 1 claude$/100 1 9000 400000 1 node \/opt\/x\/cli.js/' "$H/procs" > "$H/procs.noclaude"
 OUT="$(printf '{"session_id":"hy4","cwd":"/"}' | env -u CLAUDE_PID ARFFORNIA_PROC_SNAPSHOT="$H/procs.noclaude" bash "$S/stop.sh")"
 [ -z "$OUT" ] && ok "hygiene: no claude process found, nothing listed (never everything)" || ko "hygiene no claude" "$OUT"
+# Without CLAUDE_PID, the hook's nearest ancestor that looks like claude (.claude-wrapped on NixOS).
+printf '400 1 9000 400000 1 /nix/store/x/bin/.claude-wrapped\n401 400 9000 40000 1 node mcp.js\n402 1 9000 4000 1 Xvfb :7\n500 400 1 4000 1 bash stop.sh\n' > "$H/procs.self"
+got="$(ARFFORNIA_PROC_SNAPSHOT="$H/procs.self" bash -c ". '$S/lib.sh'; . '$S/hygiene.sh'; stray_processes s '' 500")"
+[ "$got" = "402|150|3|Xvfb :7" ] && ok "hygiene finds claude from the hook's ancestors without CLAUDE_PID" || ko "hygiene claude fallback" "$got"
+got="$(ARFFORNIA_PROC_MIN_AGE=5m ARFFORNIA_PROC_SNAPSHOT="$H/procs.self" bash -c ". '$S/lib.sh'; . '$S/hygiene.sh'; stray_processes s '' 500")"
+[ "$got" = "402|150|3|Xvfb :7" ] && ok "hygiene: a non-numeric threshold falls back to the default" || ko "hygiene threshold" "$got"
 hy subagent-stop.sh '{"session_id":"hy5","agent_id":"ag2","cwd":"/","stop_hook_active":false}'
 printf '%s' "$OUT" | jq -r '.hookSpecificOutput.additionalContext' | grep -qF 'act only on the ones you started' \
   && ok "SubagentStop: the list says other agents may own some" || ko "hygiene subagent ownership" "$OUT"

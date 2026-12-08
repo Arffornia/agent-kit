@@ -6,9 +6,9 @@
 #  Processes: every process whose environment carries CLAUDE_CODE_SESSION_ID=<session_id from
 #  the hook input> (Linux /proc only; elsewhere nothing), alive > 5 min or RSS > 300 MB. Not
 #  listed: the claude process, the hook's own ancestors, the tool shells claude keeps (a direct
-#  child of claude that sources a shell snapshot only waits on its command, which is listed
-#  instead), and whatever any other child of claude runs (MCP servers, even behind a shell
-#  wrapper). A process whose parent chain no longer reaches claude (nohup, setsid, a
+#  child of claude that is `<shell> -c ...` only waits on its command, which is listed
+#  instead), and whatever any other child of claude runs (MCP servers, even behind a
+#  `bash <script>` wrapper). A process whose parent chain no longer reaches claude (nohup, setsid, a
 #  backgrounded stack) is listed: that is the stray case. No claude process found (no
 #  CLAUDE_PID, no ancestor that looks like claude): nothing is listed rather than everything.
 #  Units: running `systemctl --user` units named arf-*.
@@ -35,8 +35,10 @@ proc_scan() {
 
 # stray_processes <session id> <claude pid> <hook pid>: "pid|minutes|MB|args" per stray process.
 stray_processes() {
-  proc_scan "$1" | awk -v claude="$2" -v self="$3" -v min_age="${ARFFORNIA_PROC_MIN_AGE:-300}" \
-      -v min_rss_mb="${ARFFORNIA_PROC_MIN_RSS_MB:-300}" '
+  local min_age="${ARFFORNIA_PROC_MIN_AGE:-300}" min_rss_mb="${ARFFORNIA_PROC_MIN_RSS_MB:-300}"
+  case "$min_age" in ''|*[!0-9]*) min_age=300 ;; esac   # whole seconds only: "5m" is not 5 s
+  case "$min_rss_mb" in ''|*[!0-9]*) min_rss_mb=300 ;; esac
+  proc_scan "$1" | awk -v claude="$2" -v self="$3" -v min_age="$min_age" -v min_rss_mb="$min_rss_mb" '
     function is_claude(q) { return exe[q] ~ /^\.?claude/ || args[q] ~ /claude-code\/cli\.js/ }
     { pid = $1; par[pid] = $2; et[pid] = $3; rss[pid] = $4; ins[pid] = $5
       cmd = $0; for (i = 1; i <= 5; i++) sub(/^[^ ]+ +/, "", cmd); args[pid] = cmd
@@ -56,7 +58,7 @@ stray_processes() {
         c = pid; hops = 0   # the ancestor that is a direct child of claude, if any
         while (c != "" && c > 1 && par[c] != claude && hops++ < 64) c = par[c]
         if (par[c] == claude) {
-          if (exe[c] !~ /^-?(ba|z|da|k)?sh$/ || args[c] !~ /shell-snapshot/) continue   # MCP server or helper
+          if (exe[c] !~ /^-?(ba|z|da|k)?sh$/ || args[c] !~ / -[a-z]*c( |$)/) continue   # MCP server or wrapper
           if (c == pid) continue                                                      # tool shell waiting
         }
         printf "%s|%d|%d|%s\n", pid, et[pid] / 60, rss[pid] / 1024, substr(args[pid], 1, 100)

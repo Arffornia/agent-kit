@@ -6,9 +6,11 @@
 #  Processes: every process whose environment carries CLAUDE_CODE_SESSION_ID=<session_id from
 #  the hook input> (Linux /proc only; elsewhere nothing), alive > 5 min or RSS > 300 MB. Not
 #  listed: the claude process, the hook's own ancestors, the tool shells claude keeps (a direct
-#  child of claude that is `<shell> -c ...` only waits on its command, which is listed
-#  instead), and whatever any other child of claude runs (MCP servers, even behind a
-#  `bash <script>` wrapper). A process whose parent chain no longer reaches claude (nohup, setsid, a
+#  child of claude that sources a Claude Code shell snapshot only waits on its command, which
+#  is listed instead), and whatever any other child of claude runs (MCP servers, even behind a
+#  `bash -c` or `bash <script>` wrapper). A tool shell without a snapshot looks like an MCP
+#  wrapper, so its children are not listed while claude runs: a missed stray costs less than
+#  blocking every session on a live MCP server. A process whose parent chain no longer reaches claude (nohup, setsid, a
 #  backgrounded stack) is listed: that is the stray case. No claude process found (no
 #  CLAUDE_PID, no ancestor that looks like claude): nothing is listed rather than everything.
 #  Units: running `systemctl --user` units named arf-*.
@@ -58,7 +60,7 @@ stray_processes() {
         c = pid; hops = 0   # the ancestor that is a direct child of claude, if any
         while (c != "" && c > 1 && par[c] != claude && hops++ < 64) c = par[c]
         if (par[c] == claude) {
-          if (exe[c] !~ /^-?(ba|z|da|k)?sh$/ || args[c] !~ / -[a-z]*c( |$)/) continue   # MCP server or wrapper
+          if (exe[c] !~ /^-?(ba|z|da|k)?sh$/ || args[c] !~ /shell-snapshot/) continue   # MCP server or wrapper
           if (c == pid) continue                                                      # tool shell waiting
         }
         printf "%s|%d|%d|%s\n", pid, et[pid] / 60, rss[pid] / 1024, substr(args[pid], 1, 100)

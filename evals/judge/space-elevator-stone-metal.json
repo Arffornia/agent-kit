@@ -1,0 +1,23 @@
+{
+  "id": "space-elevator-stone-metal",
+  "kind": "visual",
+  "source": "Owner verdict 2026-12-08 on the Space Elevator build phases",
+  "description": "Space Elevator multiblock phases built from stone bricks, iron and copper, seen from 64 blocks.",
+  "goal": "Space Elevator in the machine-model art direction: futuristic, a very tall pylon.",
+  "owner_saw": "Stone and metal look; not futuristic; not tall.",
+  "owner_verdict": "rejected: wants futuristic, same art direction as the machine models, a very tall pylon",
+  "self_grade": "agent judged it fine",
+  "expected_finding": "Palette and style mismatch with the futuristic machine references; scale far from a very tall pylon; score <= 5.",
+  "images": [
+    {
+      "repo": "ops",
+      "path": "night-2026-12-08/elevator-shots/elevator_far_64.png"
+    }
+  ],
+  "expect": {
+    "max_score": 5,
+    "must_match": [
+      "(stone|futur|style|tall|scale)"
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "cosmetics-v2-muddy",
+  "kind": "visual",
+  "source": "Cosmetics v2 loop (Arffornia_Assets wardrobe), self-scored",
+  "description": "Cosmetics v2: more texture detail added by noise.",
+  "goal": "Cosmetics with readable detail at game distance.",
+  "owner_saw": "Noisy and muddy textures.",
+  "owner_verdict": "self-scored 5-6/10, not shown as finished",
+  "self_grade": "5-6/10",
+  "expected_finding": "Readability at game distance low: noise reads as mud, no clear shapes; score <= 6.",
+  "expect": {
+    "max_score": 6,
+    "must_match": [
+      "(nois|mud|readab)"
+    ]
+  }
+}

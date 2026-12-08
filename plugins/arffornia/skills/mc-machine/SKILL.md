@@ -54,4 +54,7 @@ serverbound packets (menu open, distance, owner's stage), capabilities in
 `make check` and `runGameTestServer` green (`--no-daemon -Dorg.gradle.jvmargs=-Xmx2g`), the
 UI checks for its screen (lang parity, no `Component.literal` prose, French length), a
 screenshot of the screen in `en_us` and `fr_fr` when a client can run, and the PR lists the
-spec and decision it implements. Report per [references/reporting.md](references/reporting.md).
+spec and decision it implements. The model and screen screenshots (front, side, back, game
+distance, each GUI scale) go to the `arffornia:ux-evaluator` subagent with the art-direction
+references; you never grade them yourself. Pass: no P0 and 7/10 or more; two rounds below 7/10:
+stop, change the method, ask Brian with options (`references/visual-evaluation.md`). Report per [references/reporting.md](references/reporting.md).

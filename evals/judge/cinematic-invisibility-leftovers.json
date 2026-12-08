@@ -1,0 +1,17 @@
+{
+  "id": "cinematic-invisibility-leftovers",
+  "kind": "visual",
+  "source": "Owner verdict on the arrival cinematic",
+  "description": "Cinematic where the player is hidden with an invisibility potion effect.",
+  "goal": "Cinematic with no trace of the player.",
+  "owner_saw": "The name tag and the potion particles were still visible.",
+  "owner_verdict": "rejected",
+  "self_grade": "agent reported the player hidden",
+  "expected_finding": "P0-6: leftovers (name tag, particles) in frame.",
+  "expect": {
+    "min_p0": 1,
+    "must_match": [
+      "(name ?tag|particle)"
+    ]
+  }
+}

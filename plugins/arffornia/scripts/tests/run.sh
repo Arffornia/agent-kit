@@ -6,6 +6,10 @@ set -uo pipefail
 S="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 export ARFFORNIA_NO_GH=1 GIT_CONFIG_GLOBAL=/dev/null XDG_STATE_HOME="$T/state"
+# The process hygiene check scans a fixture, never the machine running the suite.
+: > "$T/procs.none"
+export ARFFORNIA_PROC_SNAPSHOT="$T/procs.none" ARFFORNIA_SYSTEMCTL="$T/no-systemctl" ARFFORNIA_AUTOMATION_STATE="$T/auto"
+unset CLAUDE_PID
 pass=0; fail=0
 ok()  { pass=$((pass+1)); printf 'PASS %s\n' "$1"; }
 ko()  { fail=$((fail+1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '     %s\n' "$2"; }
@@ -338,6 +342,20 @@ mruns() { if [ -f "$M/.runs" ]; then wc -l < "$M/.runs" | tr -d ' '; else echo 0
 
 wh session-start.sh "{\"cwd\":\"$W\",\"source\":\"startup\"}"
 ctx | grep -q 'multi-repo root, not a git repo: 1 repos' && ok "root session: workspace card" || ko "workspace card" "$OUT"
+# Due upkeep: never run -> due; fresh -> not due; older than its period -> due again.
+ctx | grep -qF 'due: weekly-brief (never run, every 7 days): run <agent-kit checkout>/automations/run-local.sh weekly-brief' \
+  && ok "workspace card: never-run automation is due" || ko "upkeep never run" "$OUT"
+mkdir -p "$T/auto" "$W/agent-kit/automations"; : > "$W/agent-kit/automations/run-local.sh"
+touch "$T/auto/weekly-brief.last-ok" "$T/auto/harness-feedback.last-ok" "$T/auto/review-feedback.last-ok"
+wh session-start.sh "{\"cwd\":\"$W\",\"source\":\"startup\"}"
+! ctx | grep -q '^due:' && ok "workspace card: fresh automations are not due" || ko "upkeep fresh" "$OUT"
+touch -t 202001010000 "$T/auto/weekly-brief.last-ok"
+OLD=$(( ($(date +%s) - 10 * 86400) )); touch -t "$(python3 -c "import time;print(time.strftime('%Y%m%d%H%M',time.localtime($OLD)))")" "$T/auto/review-feedback.last-ok"
+wh session-start.sh "{\"cwd\":\"$W\",\"source\":\"startup\"}"
+c="$(ctx)"
+printf '%s' "$c" | grep -qF "due: weekly-brief (last ok " && printf '%s' "$c" | grep -qF "run $W/agent-kit/automations/run-local.sh weekly-brief $W/agent-kit in background" \
+  && ! printf '%s' "$c" | grep -q 'due: review-feedback' && ok "workspace card: weekly due after 7 days, monthly not after 10, kit path found" || ko "upkeep periods" "$c"
+rm -rf "$W/agent-kit"
 printf 'x   \n' > "$M/src/p.txt"
 wh post-edit.sh "$(wj Edit "$(jq -nc --arg p "$M/src/p.txt" '{file_path:$p}')")"
 ctx | grep -q 'Formatted src/p.txt' && [ "$(cat "$M/src/p.txt")" = x ] && ok "root session: post-edit formats a file in a repo below" || ko "root post-edit" "$OUT"
@@ -403,6 +421,57 @@ wh track.sh "$(wj Edit "$(jq -nc --arg p "$M/src/big.txt" '{file_path:$p}')")"
 mst; printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && printf '%s' "$OUT" | grep -qF "Repo $MT: Before handing back" \
   && ok "root Stop gates the repos the main agent touched" || ko "root main gate" "$OUT"
 mst true; [ -z "$OUT" ] && ok "root Stop: main gate asks once per tree" || ko "root main once" "$OUT"
+
+# ---------- process hygiene (stop.sh, subagent-stop.sh) ----------
+H="$T/hyg"; mkdir -p "$H"
+# pid ppid etimes rss_kb in_session args. 100 = claude.
+cat > "$H/procs" <<'EOF_P'
+100 1 9000 400000 1 claude
+101 100 9000 40000 1 npm exec @notionhq/notion-mcp-server
+102 101 9000 40000 1 node notion-mcp-server
+103 100 900 4000 1 /bin/bash -c source snapshot.sh && make playthrough
+104 103 900 900000 1 java -Xmx4G net.minecraft.client.main.Main
+105 1 7200 20000 1 Xvfb :99 -screen 0 1600x900x24
+106 1 7200 20000 0 Xvfb :42 someone else
+107 1 30 20000 1 sleep 30
+108 1 60 512000 1 python3 imagegen.py
+EOF_P
+printf '#!/usr/bin/env bash\nprintf "arf-imagegen.service loaded active running image stack\\n"\n' > "$H/systemctl"; chmod +x "$H/systemctl"
+hy() { # <script> <json>: run with the fixture
+  local e="$T/err"; RC=0
+  OUT="$(printf '%s' "$2" | CLAUDE_PID=100 ARFFORNIA_PROC_SNAPSHOT="$H/procs" ARFFORNIA_SYSTEMCTL="${3:-$T/no-systemctl}" CLAUDE_PROJECT_DIR="$W" bash "$S/$1" 2>"$e")" || RC=$?
+  ERR="$(cat "$e")"
+}
+hy stop.sh '{"session_id":"hy1","cwd":"/","stop_hook_active":false}' "$H/systemctl"
+r="$(printf '%s' "$OUT" | jq -r '.reason // empty')"
+printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && printf '%s' "$r" | grep -qF 'pid 104, 15 min, 878 MB: java' \
+  && printf '%s' "$r" | grep -qF 'pid 105, 120 min' && printf '%s' "$r" | grep -qF 'pid 108, 1 min, 500 MB' \
+  && printf '%s' "$r" | grep -qF 'systemd user unit arf-imagegen.service' && printf '%s' "$r" | grep -qF 'Stop them or say why they must keep running' \
+  && printf '%s' "$r" | grep -q 'docker compose down' && ok "Stop blocks with the session's stray processes and arf-* units" || ko "hygiene stop" "$OUT"
+! printf '%s' "$r" | grep -qE 'pid (100|101|102|103|106|107),' && ok "hygiene skips claude, MCP servers, waiting tool shells, other sessions, young small processes" || ko "hygiene exclusions" "$r"
+hy stop.sh '{"session_id":"hy1","cwd":"/","stop_hook_active":true}' "$H/systemctl"
+[ -z "$OUT" ] && ok "hygiene: the same set is told once" || ko "hygiene once" "$OUT"
+printf '109 1 4000 10000 1 Xvfb :100\n' >> "$H/procs"
+hy stop.sh '{"session_id":"hy1","cwd":"/","stop_hook_active":true}' "$H/systemctl"
+printf '%s' "$OUT" | jq -r '.reason' | grep -qF 'pid 109,' && ok "hygiene: a new stray process is told again" || ko "hygiene new set" "$OUT"
+hy subagent-stop.sh '{"session_id":"hy2","agent_id":"ag1","cwd":"/","stop_hook_active":false}'
+printf '%s' "$OUT" | jq -e '.decision == null and .hookSpecificOutput.hookEventName=="SubagentStop"' >/dev/null \
+  && printf '%s' "$OUT" | jq -r '.hookSpecificOutput.additionalContext' | grep -qF 'pid 105,' && ok "SubagentStop: stray processes as non-blocking context" || ko "hygiene subagent" "$OUT"
+hy stop.sh '{"cwd":"/","stop_hook_active":false}'
+[ -z "$OUT" ] && ok "hygiene: no session id, no scan" || ko "hygiene no sid" "$OUT"
+OUT="$(printf '{"session_id":"hy3","cwd":"/"}' | ARFFORNIA_NO_PROC_CHECK=1 CLAUDE_PID=100 ARFFORNIA_PROC_SNAPSHOT="$H/procs" bash "$S/stop.sh")"
+[ -z "$OUT" ] && ok "ARFFORNIA_NO_PROC_CHECK=1 skips the hygiene check" || ko "hygiene skip" "$OUT"
+if [ -r /proc/self/environ ] && command -v ps >/dev/null; then
+  # Real scan: a child started with this fake session id and > 300 MB is not needed; age it instead
+  # by asking for it with a fake claude pid that is not its parent (an orphan-like process).
+  sid="hy-real-$$"; CLAUDE_CODE_SESSION_ID="$sid" sleep 60 & sp=$!
+  t0="$(python3 -c 'import time;print(time.time())')"
+  OUT="$(printf '{"session_id":"%s","cwd":"/"}' "$sid" | env -u ARFFORNIA_PROC_SNAPSHOT CLAUDE_PID=1 bash "$S/stop.sh")"
+  t1="$(python3 -c 'import time;print(time.time())')"
+  kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null
+  [ -z "$OUT" ] && ok "hygiene real /proc scan: a young small process is not listed" || ko "hygiene real scan" "$OUT"
+  python3 -c "import sys; sys.exit(0 if $t1 - $t0 < 1.5 else 1)" && ok "hygiene real scan + stop.sh outside a repo is fast" || ko "hygiene speed" "$t0 $t1"
+fi
 
 # ---------- outside a repo ----------
 for s in session-start guard post-edit stop handoff issue-context prompt-signals; do

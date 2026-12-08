@@ -77,6 +77,7 @@ except PROGRESS.md); the only exception is the per-session touched-repo list (`t
 | `PostToolUse` (Edit, Write) | `post-edit.sh` | Formats then lints only the edited file: `make fmt FILE=` / `make lint FILE=` when the Makefile recipe uses `$(FILE)`, else per-stack fallbacks if installed. Findings go back to Claude, capped at 25 lines | tool time |
 | `Stop` | `stop.sh` | 1. **Check gate**: if the branch has changes, `make check` must pass (cached per tree). 2. **Review gate**: if this session changed the work tree (vs the tree SessionStart recorded), the branch changes ≥ 10 lines of code, and the current tree has no review stamp, block once with "run the arffornia:review skill" (see below). 3. Once per change set: docs reminder and PROGRESS.md reminder | `make check` time, ~50 ms for the review gate |
 | `SubagentStop` | `subagent-stop.sh` | The same two gates (`gates.sh`) over every repo the stopping subagent touched; the review block tells it to run the review skill with `cd <repo> &&`. Blocks with `{"decision":"block"}`, once per tree state | `make check` time |
+| `Stop`, `SubagentStop` | `hygiene.sh` | Process hygiene: processes whose environment carries this session's `CLAUDE_CODE_SESSION_ID` (Linux `/proc`; skipped elsewhere), alive > 5 min or > 300 MB, minus claude itself, its waiting tool shells and MCP servers, plus running `systemctl --user` units named `arf-*`. Main Stop blocks once per set with "stop them or say why they must keep running" and a reminder to stop docker stacks (containers are not children); SubagentStop adds it as non-blocking context. `ARFFORNIA_NO_PROC_CHECK=1` turns it off | ~60 ms |
 | `PreCompact`, `SessionEnd` | `handoff.sh` | Appends an automatic entry to PROGRESS.md: date, branch, commits ahead, uncommitted files, TODO/FIXME lines added on the branch. Skips duplicates, keeps the last 5, never commits | < 0.1 s |
 
 ### Multi-repo root sessions
@@ -87,7 +88,9 @@ worktrees but is not a repo itself. So the hooks resolve the repo from the tool'
 the edited or read file's directory, or the directory a Bash command's leading `cd <dir>` or
 `git -C <dir>` names; `cwd` is only the fallback. At the root, `session-start.sh` prints a short
 workspace card (newest `ops/handoff-*.md`, the root `CLAUDE.md`) instead of a repo card, and
-`stop.sh` gates the repos the main agent touched. At the root and in a repo, the main Stop then
+`stop.sh` gates the repos the main agent touched. The workspace card also lists due upkeep: `weekly-brief` (7 days), `harness-feedback` and
+`review-feedback` (30 days) whose `<agent>.last-ok` under `$ARFFORNIA_AUTOMATION_STATE` is too old
+or missing, with the `automations/run-local.sh` command to start in the background. At the root and in a repo, the main Stop then
 lists once the repos subagents changed that still have no review stamp for their current tree.
 The "asked once per tree" marker is per agent, so a subagent that ignores its review request
 does not silence the main agent's. The review baseline (the tree "as the
@@ -95,7 +98,7 @@ session found it") is recorded by `guard.sh` before the first change to each rep
 write detection is a heuristic that errs towards recording: a false hit only costs a cached gate
 run on an unchanged tree.
 
-`plugins/arffornia/scripts/tests/run.sh` exercises every script in a throwaway repo (171 cases),
+`plugins/arffornia/scripts/tests/run.sh` exercises every script in a throwaway repo (183 cases),
 and `tests/portability.sh` rejects bash 4 and GNU-only constructs. The kit's CI runs both on
 Linux x86_64, Linux arm64 and macOS arm64 with the system `/bin/bash` 3.2.
 
@@ -237,6 +240,8 @@ setting."
 | Push only through PRs | AGENTS.md Rules | `guard.sh` + deny rules | branch protection | agents pushed to `main` in other projects; cost of a mistake is high |
 | Verify before "done" | GOLDEN_PRINCIPLES #9 | `stop.sh` `make check` gate | CI `make check` | self-reported success is the most common agent failure |
 | Independent review before hand-back | AGENTS.md Rules, GOLDEN #9 | `stop.sh` review gate (stamp per tree) | `arffornia:review` subagents | the author cannot grade its own work |
+| What a player sees is judged by someone else | mc-ux-gate, mc-zone-build, mc-machine | stop rule: two rounds below 7/10 → change method, ask | `arffornia:ux-evaluator`, calibrated by `evals/judge/` | 2026-12-08: the builder's own review passed off-centre text, a tutorial the owner got lost in, "very basic" cosmetics, a rejected Space Elevator and a visible name tag |
+| Nothing keeps running after the session | — | `hygiene.sh` at Stop / SubagentStop | — | an 8 GB image stack and an orphan Xvfb outlived their sessions |
 | No hand-edited lockfiles / generated files | `.claude/rules/*`, GOLDEN #8 | `guard.sh` | CI diff check (regenerate and compare) | drifted `index.json` and lockfiles in the audits |
 | Secrets stay out | AGENTS.md Rules, GOLDEN #6 | deny rules, sandbox `denyRead`, `guard.sh` | gitleaks | public repos |
 | Formatting and lint | `.claude/rules/*` | `post-edit.sh` per file | `make check` | style comments waste review rounds |

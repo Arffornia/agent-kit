@@ -9,7 +9,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SKILLS=$(dirname "$HERE")
 # shared file -> skills that report work and therefore carry it.
 # One "file: skills..." line per shared file (bash 3.2 on macOS has no associative arrays).
-USERS='reporting.md: cadrage challenge debug exec-plan handoff harness-audit i18n-sync mc-gametest mc-machine mc-ui-check modpack-change noodle-arffornia onboard postmortem prio publish release-notes review threat-model upgrade-deps verify work-ticket harness-feedback learning-card mc-ux-gate mc-zone-build'
+USERS='reporting.md: cadrage challenge debug exec-plan handoff harness-audit i18n-sync mc-gametest mc-machine mc-ui-check modpack-change noodle-arffornia onboard postmortem prio publish release-notes review threat-model upgrade-deps verify work-ticket harness-feedback learning-card mc-ux-gate mc-zone-build
+visual-evaluation.md: mc-ux-gate mc-zone-build mc-machine'
 rc=0
 while IFS= read -r line; do
   [ -n "$line" ] || continue

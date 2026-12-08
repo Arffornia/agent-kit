@@ -9,27 +9,40 @@
 # The gates run on the session's repo and on every other repo the main agent touched (track.sh).
 # A session started outside a repo (the multi-repo root) gates the repos the main agent touched,
 # then lists once the repos subagents touched that still have no review for their current tree.
+#  4. Process hygiene (hygiene.sh): processes this session left running (> 5 min or > 300 MB) and
+#     running arf-* user units block once per set, with "stop them or say why".
 # Reminders fire once per change set. Loop safety: with stop_hook_active=true the reminders are
 # skipped, the check gate only re-runs if the tree changed since the last failure, and the review
 # gate never asks twice for the same tree.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 . "$(dirname "$0")/gates.sh"
+. "$(dirname "$0")/hygiene.sh"
 read_input
+hygiene_check main
 sd="" base="" porcelain=""   # set by gate_prepare (gates.sh)
 
-[ "${ARFFORNIA_SKIP_CHECK:-}" = "1" ] && exit 0
-have git || exit 0
-active="$(json_get .stop_hook_active)"
+block_with() { # <reason> (the hygiene list, when any, rides along)
+  local r="$1"
+  [ -n "$HYGIENE_MSG" ] && r="${r:+$r
 
-block_with() { # <reason>
-  if have jq; then jq -nc --arg r "$1" '{decision:"block", reason:$r}'; exit 0
-  else printf '%s\n' "$1" >&2; exit 2; fi
+}$HYGIENE_MSG"
+  if have jq; then jq -nc --arg r "$r" '{decision:"block", reason:$r}'; exit 0
+  else printf '%s\n' "$r" >&2; exit 2; fi
 }
-feedback() { # <text> : non-error feedback, the conversation continues once
+feedback() { # <text> : non-error feedback, the conversation continues once (blocks when hygiene has a list)
+  [ -n "$HYGIENE_MSG" ] && block_with "$1"
   if have jq; then jq -nc --arg t "$1" '{hookSpecificOutput:{hookEventName:"Stop", additionalContext:$t}}'; exit 0
   else printf '%s\n' "$1" >&2; exit 2; fi
 }
+finish() { # nothing else to say: still block once for the hygiene list
+  [ -n "$HYGIENE_MSG" ] && block_with ""
+  exit 0
+}
+
+[ "${ARFFORNIA_SKIP_CHECK:-}" = "1" ] && finish
+have git || finish
+active="$(json_get .stop_hook_active)"
 
 main_list="$(touched_file main 2>/dev/null || true)"
 
@@ -66,7 +79,7 @@ if ! root="$(repo_root)"; then
   subagent_summary
   [ -n "$REVIEW_NOTE" ] && feedback "Before you finish:
 $REVIEW_NOTE"
-  exit 0
+  finish
 fi
 
 # Other repos the main agent touched (a worktree next to the session's repo).
@@ -76,7 +89,7 @@ gate_repos "$active" "$main_list" "$root"
 if ! gate_prepare "$root"; then
   [ -n "$REVIEW_NOTE" ] && feedback "Before you finish:
 $REVIEW_NOTE"
-  exit 0
+  finish
 fi
 
 check_gate "$active"
@@ -90,7 +103,7 @@ cd "$root"
 if [ "$active" = "true" ]; then
   [ -n "$REVIEW_NOTE" ] && feedback "Before you finish:
 $REVIEW_NOTE"
-  exit 0
+  finish
 fi
 
 changed="$( { git diff --name-only "$base" 2>/dev/null; git ls-files -o --exclude-standard 2>/dev/null; } | sort -u)"
@@ -126,4 +139,4 @@ fi
 
 [ -n "$msgs" ] && feedback "Before you finish:
 $msgs"
-exit 0
+finish

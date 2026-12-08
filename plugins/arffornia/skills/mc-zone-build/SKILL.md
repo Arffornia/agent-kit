@@ -26,7 +26,11 @@ Pipeline in Arffornia_Mods (merged 2026-12-08, PR #148). First zone: `station` (
    and the manifest (spawn, slots, branches, cameras), runs `check.py` (exit 1 on P0).
 5. `timeout 25m flock <lock> nix develop -c make zone-preview ZONE=<zone>` (see `mc-ux-gate` for
    the lock and display rules). Read every PNG in `build/<zone>-preview/` and `audit.txt`.
-6. Iterate at least 3 times. Keep v1 and final screenshots for the PR.
+6. Hand the preview screenshots (every camera, the goal of the zone, Brian's reference picks)
+   to the `arffornia:ux-evaluator` subagent; never grade the zone yourself. Pass: no P0 and
+   7/10 or more. Two rounds below 7/10: stop, change the method, ask Brian with 2-3 options
+   (`references/visual-evaluation.md`).
+7. Keep v1 and final screenshots and the evaluator verdicts for the PR.
 
 ## Known limits (2026-12-08)
 
@@ -35,3 +39,5 @@ Pipeline in Arffornia_Mods (merged 2026-12-08, PR #148). First zone: `station` (
 - Place on a server only with Brian's go: `/arffornia zone place arffornia:<zone> <x y z> [setspawn]`
   (op 3), then `/arffornia zone slots ...` for where the gate, NPCs, stalls and crates go.
   Take a world backup first.
+
+Report per [references/reporting.md](references/reporting.md).

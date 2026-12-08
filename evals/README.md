@@ -9,6 +9,7 @@ python3 evals/run.py check                 # offline: case files, shared referen
 python3 evals/run.py list                  # show every case
 python3 evals/run.py triggers [--only rev-1,gt-1] [--runs 3] [--model <id>]
 python3 evals/run.py reviewer [--only app-debug-true]
+python3 evals/run.py judge [--run] [--only gui-text-high]
 python3 evals/run.py all
 ```
 Needs the `claude` CLI (Claude Code) logged in. Outputs of reviewer runs go to
@@ -45,6 +46,17 @@ production config) and one false-positive guard built from the published fix of 
 
 `expect` keys: `min_blocking`, `max_blocking`, `must_match`, `must_not_match` (Python regexes,
 case-insensitive for `must_match`).
+
+## Judge: does the ux-evaluator see what the owner saw?
+
+`judge/<id>.json`: one of Brian's verdicts on something a player sees (GUI, tutorial step,
+cinematic, model, cosmetic): `description`, `goal`, `owner_saw`, `owner_verdict`,
+`self_grade` (what the builder claimed), `expected_finding`, and `expect` (`min_p0`,
+`max_score`, `min_score`, `must_match`). `images` / `references` are `{repo, path}` entries for
+files tracked in a git repo of the workspace (`$ARFFORNIA_WORKSPACE`, default the folder above
+the kit); cases without a local image are described only and calibrated by hand. `check`
+validates the files; `judge --run` copies each case's images into an empty temp dir (no code,
+no notes) and runs `claude -p --agent arffornia:ux-evaluator` there.
 
 ## Add a case
 

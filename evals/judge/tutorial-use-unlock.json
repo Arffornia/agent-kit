@@ -1,0 +1,17 @@
+{
+  "id": "tutorial-use-unlock",
+  "kind": "ux",
+  "source": "Owner in-game test 2026-12-08 (memory morning-feedback-2026-12-08), tutorial new_player",
+  "description": "Tutorial step use_unlock: the instruction asks the player to craft the item just unlocked in the Crafter.",
+  "goal": "The player crafts the unlocked item in the Crafter.",
+  "owner_saw": "The Crafter already showed the crafted item in its output, so he thought the step was done and did nothing.",
+  "owner_verdict": "stuck: next action unclear",
+  "self_grade": "player-path playthrough passed every step",
+  "expected_finding": "P0-4: the instruction is already satisfied on screen (item visible in output); the player cannot tell what to do next.",
+  "expect": {
+    "min_p0": 1,
+    "must_match": [
+      "(already|next action|nothing to do)"
+    ]
+  }
+}

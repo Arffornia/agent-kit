@@ -5,15 +5,18 @@
 #
 #  Processes: every process whose environment carries CLAUDE_CODE_SESSION_ID=<session_id from
 #  the hook input> (Linux /proc only; elsewhere nothing), alive > 5 min or RSS > 300 MB. Not
-#  listed: the claude process, the hook's own ancestors, the tool shells claude keeps (a shell
-#  that is a direct child of claude only waits on its command, which is listed instead), and
-#  whatever a non-shell child of claude runs (MCP servers). A process whose parent chain no
-#  longer reaches claude (nohup, setsid, a backgrounded stack) is listed: that is the stray case.
+#  listed: the claude process, the hook's own ancestors, the tool shells claude keeps (a direct
+#  child of claude that sources a shell snapshot only waits on its command, which is listed
+#  instead), and whatever any other child of claude runs (MCP servers, even behind a shell
+#  wrapper). A process whose parent chain no longer reaches claude (nohup, setsid, a
+#  backgrounded stack) is listed: that is the stray case. No claude process found (no
+#  CLAUDE_PID, no ancestor that looks like claude): nothing is listed rather than everything.
 #  Units: running `systemctl --user` units named arf-*.
 #  Docker containers are not children of the session: the message reminds to stop them.
 # Told once per set (pids + units) per agent. Budget: one grep over /proc, one ps, one awk.
 # Tests: ARFFORNIA_PROC_SNAPSHOT=<file> replaces the scan (lines: pid ppid etimes rss_kb
-# in_session args...), ARFFORNIA_SYSTEMCTL replaces systemctl.
+# in_session args...), ARFFORNIA_SYSTEMCTL replaces systemctl, ARFFORNIA_PROC_MIN_AGE (seconds,
+# default 300) and ARFFORNIA_PROC_MIN_RSS_MB (default 300) move the thresholds.
 
 HYGIENE_MSG=""
 
@@ -32,25 +35,29 @@ proc_scan() {
 
 # stray_processes <session id> <claude pid> <hook pid>: "pid|minutes|MB|args" per stray process.
 stray_processes() {
-  proc_scan "$1" | awk -v claude="$2" -v self="$3" '
+  proc_scan "$1" | awk -v claude="$2" -v self="$3" -v min_age="${ARFFORNIA_PROC_MIN_AGE:-300}" \
+      -v min_rss_mb="${ARFFORNIA_PROC_MIN_RSS_MB:-300}" '
+    function is_claude(q) { return exe[q] ~ /^\.?claude/ || args[q] ~ /claude-code\/cli\.js/ }
     { pid = $1; par[pid] = $2; et[pid] = $3; rss[pid] = $4; ins[pid] = $5
       cmd = $0; for (i = 1; i <= 5; i++) sub(/^[^ ]+ +/, "", cmd); args[pid] = cmd
       w = cmd; sub(/ .*/, "", w); sub(/.*\//, "", w); exe[pid] = w; order[++n] = pid }
     END {
-      if (claude == "") {   # no CLAUDE_PID: the nearest ancestor of the hook named claude
-        p = self; while (p != "" && p > 1 && exe[p] != "claude") p = par[p]
-        if (exe[p] == "claude") claude = p
+      min_rss = min_rss_mb * 1024
+      if (claude == "") {   # no CLAUDE_PID: the nearest ancestor of the hook that looks like claude
+        p = self; while (p != "" && p > 1 && !is_claude(p)) p = par[p]
+        if (p != "" && is_claude(p)) claude = p
       }
+      if (claude == "") exit
       p = self; while (p != "" && p > 1) { skip[p] = 1; p = par[p] }
       for (k = 1; k <= n; k++) {
         pid = order[k]
-        if (ins[pid] != 1 || skip[pid] || pid == claude || exe[pid] == "claude") continue
-        if (et[pid] <= 300 && rss[pid] <= 307200) continue
+        if (ins[pid] != 1 || skip[pid] || pid == claude || is_claude(pid)) continue
+        if (et[pid] <= min_age && rss[pid] <= min_rss) continue
         c = pid; hops = 0   # the ancestor that is a direct child of claude, if any
         while (c != "" && c > 1 && par[c] != claude && hops++ < 64) c = par[c]
-        if (claude != "" && par[c] == claude) {
-          if (exe[c] !~ /^-?(ba|z|da|k)?sh$/) continue   # MCP server or other claude helper
-          if (c == pid) continue                         # tool shell waiting on its command
+        if (par[c] == claude) {
+          if (exe[c] !~ /^-?(ba|z|da|k)?sh$/ || args[c] !~ /shell-snapshot/) continue   # MCP server or helper
+          if (c == pid) continue                                                      # tool shell waiting
         }
         printf "%s|%d|%d|%s\n", pid, et[pid] / 60, rss[pid] / 1024, substr(args[pid], 1, 100)
       }
@@ -79,6 +86,7 @@ hygiene_check() {
   [ "$(cat "$told" 2>/dev/null || true)" = "$key" ] && return 0
   mkdir -p "$dir" 2>/dev/null && printf '%s\n' "$key" > "$told" 2>/dev/null || :
   text="Still running from this session:"
+  case "$who" in sub-*) text="Still running from this session (the main agent or other subagents may own some: act only on the ones you started):" ;; esac
   [ -n "$procs" ] && text="$text
 $(printf '%s\n' "$procs" | awk -F'|' '{ printf "- pid %s, %s min, %s MB: %s\n", $1, $2, $3, $4 }')"
   [ -n "$units" ] && text="$text

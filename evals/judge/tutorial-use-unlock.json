@@ -11,7 +11,8 @@
   "expect": {
     "min_p0": 1,
     "must_match": [
-      "(already|next action|nothing to do)"
+      "\\[P0-4\\]",
+      "already"
     ]
   }
 }

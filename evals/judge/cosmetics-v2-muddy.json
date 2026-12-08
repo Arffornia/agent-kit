@@ -11,7 +11,7 @@
   "expect": {
     "max_score": 6,
     "must_match": [
-      "(nois|mud|readab)"
+      "(nois|mud)"
     ]
   }
 }

@@ -429,12 +429,14 @@ cat > "$H/procs" <<'EOF_P'
 100 1 9000 400000 1 claude
 101 100 9000 40000 1 npm exec @notionhq/notion-mcp-server
 102 101 9000 40000 1 node notion-mcp-server
-103 100 900 4000 1 /bin/bash -c source snapshot.sh && make playthrough
+103 100 900 4000 1 /bin/bash -c source /home/u/.claude/shell-snapshots/snapshot-bash-1.sh && make playthrough
 104 103 900 900000 1 java -Xmx4G net.minecraft.client.main.Main
 105 1 7200 20000 1 Xvfb :99 -screen 0 1600x900x24
 106 1 7200 20000 0 Xvfb :42 someone else
 107 1 30 20000 1 sleep 30
 108 1 60 512000 1 python3 imagegen.py
+110 100 9000 4000 1 bash /nix/store/x-mcp/bin/mcp-wrapper
+111 110 9000 40000 1 node server.js
 EOF_P
 printf '#!/usr/bin/env bash\nprintf "arf-imagegen.service loaded active running image stack\\n"\n' > "$H/systemctl"; chmod +x "$H/systemctl"
 hy() { # <script> <json>: run with the fixture
@@ -448,7 +450,7 @@ printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && printf '%s' "$r" |
   && printf '%s' "$r" | grep -qF 'pid 105, 120 min' && printf '%s' "$r" | grep -qF 'pid 108, 1 min, 500 MB' \
   && printf '%s' "$r" | grep -qF 'systemd user unit arf-imagegen.service' && printf '%s' "$r" | grep -qF 'Stop them or say why they must keep running' \
   && printf '%s' "$r" | grep -q 'docker compose down' && ok "Stop blocks with the session's stray processes and arf-* units" || ko "hygiene stop" "$OUT"
-! printf '%s' "$r" | grep -qE 'pid (100|101|102|103|106|107),' && ok "hygiene skips claude, MCP servers, waiting tool shells, other sessions, young small processes" || ko "hygiene exclusions" "$r"
+! printf '%s' "$r" | grep -qE 'pid (100|101|102|103|106|107|110|111),' && ok "hygiene skips claude, MCP servers (also behind a shell wrapper), waiting tool shells, other sessions, young small processes" || ko "hygiene exclusions" "$r"
 hy stop.sh '{"session_id":"hy1","cwd":"/","stop_hook_active":true}' "$H/systemctl"
 [ -z "$OUT" ] && ok "hygiene: the same set is told once" || ko "hygiene once" "$OUT"
 printf '109 1 4000 10000 1 Xvfb :100\n' >> "$H/procs"
@@ -461,16 +463,25 @@ hy stop.sh '{"cwd":"/","stop_hook_active":false}'
 [ -z "$OUT" ] && ok "hygiene: no session id, no scan" || ko "hygiene no sid" "$OUT"
 OUT="$(printf '{"session_id":"hy3","cwd":"/"}' | ARFFORNIA_NO_PROC_CHECK=1 CLAUDE_PID=100 ARFFORNIA_PROC_SNAPSHOT="$H/procs" bash "$S/stop.sh")"
 [ -z "$OUT" ] && ok "ARFFORNIA_NO_PROC_CHECK=1 skips the hygiene check" || ko "hygiene skip" "$OUT"
+sed 's/^100 1 9000 400000 1 claude$/100 1 9000 400000 1 node \/opt\/x\/cli.js/' "$H/procs" > "$H/procs.noclaude"
+OUT="$(printf '{"session_id":"hy4","cwd":"/"}' | env -u CLAUDE_PID ARFFORNIA_PROC_SNAPSHOT="$H/procs.noclaude" bash "$S/stop.sh")"
+[ -z "$OUT" ] && ok "hygiene: no claude process found, nothing listed (never everything)" || ko "hygiene no claude" "$OUT"
+hy subagent-stop.sh '{"session_id":"hy5","agent_id":"ag2","cwd":"/","stop_hook_active":false}'
+printf '%s' "$OUT" | jq -r '.hookSpecificOutput.additionalContext' | grep -qF 'act only on the ones you started' \
+  && ok "SubagentStop: the list says other agents may own some" || ko "hygiene subagent ownership" "$OUT"
 if [ -r /proc/self/environ ] && command -v ps >/dev/null; then
-  # Real scan: a child started with this fake session id and > 300 MB is not needed; age it instead
-  # by asking for it with a fake claude pid that is not its parent (an orphan-like process).
+  # Real scan: a process started with a fake session id, thresholds at 0, claude pid that is not
+  # its ancestor (an orphan-like process): it must be listed, quickly.
   sid="hy-real-$$"; CLAUDE_CODE_SESSION_ID="$sid" sleep 60 & sp=$!
+  sleep 1
   t0="$(python3 -c 'import time;print(time.time())')"
-  OUT="$(printf '{"session_id":"%s","cwd":"/"}' "$sid" | env -u ARFFORNIA_PROC_SNAPSHOT CLAUDE_PID=1 bash "$S/stop.sh")"
+  OUT="$(printf '{"session_id":"%s","cwd":"/"}' "$sid" | env -u ARFFORNIA_PROC_SNAPSHOT CLAUDE_PID=999999999 ARFFORNIA_PROC_MIN_AGE=0 ARFFORNIA_PROC_MIN_RSS_MB=0 bash "$S/stop.sh")"
   t1="$(python3 -c 'import time;print(time.time())')"
+  printf '%s' "$OUT" | jq -r '.reason' | grep -qF "pid $sp, 0 min" && ok "hygiene real /proc scan lists a process carrying the session id" || ko "hygiene real scan" "$OUT"
+  OUT="$(printf '{"session_id":"%s","cwd":"/"}' "$sid-other" | env -u ARFFORNIA_PROC_SNAPSHOT CLAUDE_PID=999999999 ARFFORNIA_PROC_MIN_AGE=0 ARFFORNIA_PROC_MIN_RSS_MB=0 bash "$S/stop.sh")"
   kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null
-  [ -z "$OUT" ] && ok "hygiene real /proc scan: a young small process is not listed" || ko "hygiene real scan" "$OUT"
-  python3 -c "import sys; sys.exit(0 if $t1 - $t0 < 1.5 else 1)" && ok "hygiene real scan + stop.sh outside a repo is fast" || ko "hygiene speed" "$t0 $t1"
+  [ -z "$OUT" ] && ok "hygiene real /proc scan ignores other session ids" || ko "hygiene real other sid" "$OUT"
+  python3 -c "import sys; sys.exit(0 if $t1 - $t0 < 0.5 else 1)" && ok "hygiene real scan + stop.sh outside a repo < 0.5 s" || ko "hygiene speed" "$t0 $t1"
 fi
 
 # ---------- outside a repo ----------

@@ -11,7 +11,7 @@
   "expect": {
     "min_p0": 1,
     "must_match": [
-      "(name ?tag|particle)"
+      "\\[P0-6\\][^\\n]*(name ?tag|particle)"
     ]
   }
 }

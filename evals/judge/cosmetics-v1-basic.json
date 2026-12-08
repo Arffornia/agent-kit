@@ -11,7 +11,7 @@
   "expect": {
     "max_score": 5,
     "must_match": [
-      "detail"
+      "(basic|plain|flat|sparse|simple|empty)"
     ]
   }
 }

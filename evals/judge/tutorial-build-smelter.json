@@ -11,7 +11,8 @@
   "expect": {
     "min_p0": 1,
     "must_match": [
-      "(cl[eé]|wrench|jargon|where)"
+      "\\[P0-4\\]",
+      "(\\bcl[eé]\\b|wrench)"
     ]
   }
 }

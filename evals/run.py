@@ -241,15 +241,24 @@ def judge_images(c: dict) -> list[str]:
     """Absolute paths of the case images (and references) found locally; [] when any is missing."""
     paths = []
     for img in c.get("images", []) + c.get("references", []):
-        p = os.path.join(WORKSPACE, img["repo"], img["path"])
-        if not os.path.isfile(p):
+        repo = os.path.join(WORKSPACE, img["repo"])
+        p = os.path.join(repo, img["path"])
+        if not os.path.exists(os.path.join(repo, ".git")) or not os.path.isfile(p):
             return []
         paths.append(p)
     return paths
 
 
+def evaluator_templates() -> str:
+    """The fixed output templates of the evaluator (its fenced blocks): a must_match that hits
+    them would pass whatever the evaluator concludes."""
+    with open(os.path.join(PLUGIN, "agents", "ux-evaluator.md"), encoding="utf-8") as f:
+        return "\n".join(re.findall(r"```\n(.*?)```", f.read(), re.S))
+
+
 def validate_judge() -> int:
     bad, ids = 0, set()
+    templates = evaluator_templates()
     for c in load_judge():
         name = c.get("id", c["_file"])
         for k in JUDGE_KEYS:
@@ -267,12 +276,15 @@ def validate_judge() -> int:
             print(f"judge case {name}: expect keys are min_p0, max_score, min_score, must_match"); bad += 1
         for rx in exp.get("must_match", []):
             try:
-                re.compile(rx)
+                if re.search(rx, templates, re.I):
+                    print(f"judge case {name}: /{rx}/ matches the evaluator's output template, so it proves nothing"); bad += 1
             except re.error as e:
                 print(f"judge case {name}: bad regex {rx}: {e}"); bad += 1
         for img in c.get("images", []) + c.get("references", []):
-            if set(img) != {"repo", "path"} or img["path"].startswith("/") or ".." in img["path"].split("/"):
-                print(f"judge case {name}: image entries are {{repo, path}} with a repo-relative path"); bad += 1
+            if (not isinstance(img, dict) or set(img) != {"repo", "path"}
+                    or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", str(img["repo"]))
+                    or str(img["path"]).startswith("/") or ".." in str(img["path"]).split("/")):
+                print(f"judge case {name}: image entries are {{repo: <repo folder name>, path: <repo-relative path>}}"); bad += 1
     return bad
 
 
@@ -322,12 +334,15 @@ def run_judge(c: dict, imgs: list[str], model: str | None, outdir: str, timeout:
 
 def cmd_judge(a) -> int:
     bad = validate_judge()
+    if bad:
+        print(f"judge: {bad} problem(s) in evals/judge/")
+        return 1
     cases = [c for c in load_judge() if not a.only or c["id"] in a.only.split(",")]
     with_imgs = [(c, judge_images(c)) for c in cases]
-    print(f"judge: {len(cases)} case(s), {bad} problem(s); "
+    print(f"judge: {len(cases)} case(s), 0 problem(s); "
           f"{sum(1 for _, i in with_imgs if i)} with local images (workspace {WORKSPACE})")
-    if bad or not a.run:
-        return 1 if bad else 0
+    if not a.run:
+        return 0
     need_claude()
     outdir = os.path.join(EVALS, ".results", "judge-" + time.strftime("%Y%m%d-%H%M%S"))
     os.makedirs(outdir, exist_ok=True)

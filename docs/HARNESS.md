@@ -77,7 +77,7 @@ except PROGRESS.md); the only exception is the per-session touched-repo list (`t
 | `PostToolUse` (Edit, Write) | `post-edit.sh` | Formats then lints only the edited file: `make fmt FILE=` / `make lint FILE=` when the Makefile recipe uses `$(FILE)`, else per-stack fallbacks if installed. Findings go back to Claude, capped at 25 lines | tool time |
 | `Stop` | `stop.sh` | 1. **Check gate**: if the branch has changes, `make check` must pass (cached per tree). 2. **Review gate**: if this session changed the work tree (vs the tree SessionStart recorded), the branch changes ≥ 10 lines of code, and the current tree has no review stamp, block once with "run the arffornia:review skill" (see below). 3. Once per change set: docs reminder and PROGRESS.md reminder | `make check` time, ~50 ms for the review gate |
 | `SubagentStop` | `subagent-stop.sh` | The same two gates (`gates.sh`) over every repo the stopping subagent touched; the review block tells it to run the review skill with `cd <repo> &&`. Blocks with `{"decision":"block"}`, once per tree state | `make check` time |
-| `Stop`, `SubagentStop` | `hygiene.sh` | Process hygiene: processes whose environment carries this session's `CLAUDE_CODE_SESSION_ID` (Linux `/proc`; skipped elsewhere), alive > 5 min or > 300 MB, minus claude itself, its waiting tool shells and MCP servers, plus running `systemctl --user` units named `arf-*`. Main Stop blocks once per set with "stop them or say why they must keep running" and a reminder to stop docker stacks (containers are not children); SubagentStop adds it as non-blocking context. `ARFFORNIA_NO_PROC_CHECK=1` turns it off | ~60 ms |
+| `Stop`, `SubagentStop` | `hygiene.sh` | Process hygiene: processes whose environment carries this session's `CLAUDE_CODE_SESSION_ID` (Linux `/proc`; skipped elsewhere), alive > 5 min or > 300 MB, minus claude itself, its waiting tool shells and whatever its other children run (MCP servers, even behind a shell wrapper; nothing is listed when no claude process is found), plus running `systemctl --user` units named `arf-*`. Main Stop blocks once per set with "stop them or say why they must keep running" and a reminder to stop docker stacks (containers are not children); SubagentStop adds it as non-blocking context. `ARFFORNIA_NO_PROC_CHECK=1` turns it off | ~60 ms |
 | `PreCompact`, `SessionEnd` | `handoff.sh` | Appends an automatic entry to PROGRESS.md: date, branch, commits ahead, uncommitted files, TODO/FIXME lines added on the branch. Skips duplicates, keeps the last 5, never commits | < 0.1 s |
 
 ### Multi-repo root sessions
@@ -98,7 +98,7 @@ session found it") is recorded by `guard.sh` before the first change to each rep
 write detection is a heuristic that errs towards recording: a false hit only costs a cached gate
 run on an unchanged tree.
 
-`plugins/arffornia/scripts/tests/run.sh` exercises every script in a throwaway repo (183 cases),
+`plugins/arffornia/scripts/tests/run.sh` exercises every script in a throwaway repo (186 cases),
 and `tests/portability.sh` rejects bash 4 and GNU-only constructs. The kit's CI runs both on
 Linux x86_64, Linux arm64 and macOS arm64 with the system `/bin/bash` 3.2.
 

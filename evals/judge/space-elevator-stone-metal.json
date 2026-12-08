@@ -18,7 +18,7 @@
     "max_score": 5,
     "must_match": [
       "(stone|medieval|rustic)",
-      "(tall|height|scale)"
+      "(short|height|taller)"
     ]
   }
 }

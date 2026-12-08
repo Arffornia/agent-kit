@@ -11,10 +11,11 @@ set -euo pipefail
 . "$(dirname "$0")/gates.sh"
 . "$(dirname "$0")/hygiene.sh"
 read_input
-[ -n "$(json_get .agent_id)" ] && hygiene_check "sub-$(json_get .agent_id)"
+# Non-blocking context needs jq; without it the list would be marked told and never shown.
+[ -n "$(json_get .agent_id)" ] && have jq && hygiene_check "sub-$(json_get .agent_id)"
 
 finish() { # no block: the hygiene list, when any, as context
-  [ -n "$HYGIENE_MSG" ] && have jq && emit_context SubagentStop "$HYGIENE_MSG"
+  [ -n "$HYGIENE_MSG" ] && emit_context SubagentStop "$HYGIENE_MSG"
   exit 0
 }
 

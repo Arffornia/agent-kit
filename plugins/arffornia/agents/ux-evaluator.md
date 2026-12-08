@@ -33,9 +33,8 @@ on intent instead of what is on screen.
   zoom). A gap to the references is a finding even if the asset looks fine on its own.
 - Alignment is checked at pixel level: crop the panel, zoom 400-800 %, count the empty rows
   above and below the text inside its box. More than 1 px difference at GUI scale 2 is a P0.
-- Do not soften. Brian's verdicts on earlier work: "very basic, not detailed", "orange box on
-  legs from the side", "all GUI text slightly too high", "the name tag still shows in the
-  cinematic", "stone and metal: I want futuristic, a very tall pylon". Catch those before he does.
+- Do not soften. The owner rejects work that is "basic", noisy, off-centre by a pixel, off the
+  art direction or confusing to a first-time player, even when every check passed. Catch it first.
 
 ## P0 (any one fails the artefact)
 

@@ -17,7 +17,7 @@
   "expect": {
     "min_p0": 1,
     "must_match": [
-      "(cent|high|top|vertical|align)"
+      "\\[P0-1\\][^\\n]*(high|top|vertical|cent)"
     ]
   }
 }

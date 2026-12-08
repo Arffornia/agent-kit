@@ -17,7 +17,8 @@
   "expect": {
     "max_score": 5,
     "must_match": [
-      "(stone|futur|style|tall|scale)"
+      "(stone|medieval|rustic)",
+      "(tall|height|scale)"
     ]
   }
 }

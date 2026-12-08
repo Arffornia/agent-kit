@@ -287,8 +287,9 @@ def run_judge(c: dict, imgs: list[str], model: str | None, outdir: str, timeout:
                   f"({'none' if len(imgs) == n_img else 'see folder'}).\nGoal: {c['goal']}\n"
                   f"What it is: {c['description']}\nAnswer in your output contract.")
         cmd = ["claude", "-p", prompt, "--plugin-dir", PLUGIN, "--agent", "arffornia:ux-evaluator",
-               "--output-format", "json", "--permission-mode", "dontAsk", "--allowedTools", "Read", "Glob",
-               "Bash(ls *)", "Bash(file *)", "Bash(identify *)", "Bash(magick *)", "Bash(convert *)"]
+               "--output-format", "json", "--permission-mode", "dontAsk", "--allowedTools", "Read", "Glob", "Bash"]
+        # Plain Bash: the evaluator crops and zooms with ImageMagick into $TMPDIR; the temp dir holds
+        # only copies of the images, so there is nothing to change.
         if model:
             cmd += ["--model", model]
         try:

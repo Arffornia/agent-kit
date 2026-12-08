@@ -8,6 +8,9 @@ argument-hint: "[pr-number | base..head | path]"
 
 Target: `$ARGUMENTS`. Empty means **in-session mode**: the current branch and work tree, the
 mode the Stop hook asks for at the end of a task. A PR number, range or path means PR mode.
+Every command below works on the repo of the current directory. In a session started outside
+the repo (the multi-repo root), or in a subagent whose shell does not keep its `cd`, prefix each
+one with `cd <repo> &&`, and tell finders and verifiers the repo path.
 
 This follows how Anthropic's Code Review works: several finders look in parallel, an
 independent verifier checks each candidate against the code, only confirmed findings are

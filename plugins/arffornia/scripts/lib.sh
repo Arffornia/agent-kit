@@ -76,10 +76,168 @@ phys_path() {
   printf '%s/%s' "${d%/}" "$tail"
 }
 
-# repo_root: top level of the git work tree, or fail.
+# Hook input cwd stays the session start dir, for subagents too, even after `cd repo && ...`.
+# A session started at a multi-repo root (not a git repo) would see "no repo" everywhere, so the
+# repo is resolved from what the tool acts on: the edited file, or where a Bash command cds to.
+
+# split_segments <cmd>: one simple command per line (split on ; && || | and subshell markers).
+split_segments() { printf '%s\n' "$1" | tr ';|&`()' '\n\n\n\n\n\n' | sed 's/^[[:space:]]*\$*//'; }   # portable-ok (|& is data here)
+
+# resolve_dir <word> <base dir>: the directory a cd argument names (unquoted, ~ expanded), or empty.
+resolve_dir() {
+  local to="${1//[\'\"]/}"
+  [ -n "$to" ] || to="$HOME"
+  case "$to" in "~"*) to="$HOME${to#\~}" ;; /*) ;; *) to="$2/$to" ;; esac
+  [ -d "$to" ] && printf '%s' "$to"
+  return 0
+}
+
+# seg_words <segment>: SEG_WORDS = the words after leading VAR=value, sudo, env, time, ...
+seg_words() {
+  local i=0
+  SEG_WORDS=()
+  # shellcheck disable=SC2206
+  read -r -a SEG_WORDS <<<"$1" || true
+  [ "${#SEG_WORDS[@]}" -gt 0 ] || return 0
+  while [ "$i" -lt "${#SEG_WORDS[@]}" ]; do
+    case "${SEG_WORDS[$i]}" in
+      -*) break ;;
+      *=*|sudo|env|command|time|nohup|exec|builtin|then|do|else|if|while|'{'|'!'|xargs) i=$((i+1)) ;;
+      *) break ;;
+    esac
+  done
+  if [ "$i" -ge "${#SEG_WORDS[@]}" ]; then SEG_WORDS=(); else SEG_WORDS=("${SEG_WORDS[@]:$i}"); fi
+}
+
+# git_c_dir <base dir> <words...>: the directory of `git -C <dir>` (words start at git), else empty.
+git_c_dir() {
+  local base="$1" prev="" w; shift
+  shift   # git
+  for w in "$@"; do
+    [ "$prev" = "-C" ] && { resolve_dir "$w" "$base"; return 0; }
+    case "$w" in -*) prev="$w" ;; *) [ "$prev" = "-c" ] || return 0; prev="" ;; esac
+  done
+}
+
+# bash_target_dir <cmd> <start dir>: the directory the command acts in, following leading
+# `cd <dir>` / `pushd <dir>` segments up to the first other command, or that command's `git -C`.
+bash_target_dir() {
+  local d="$2" seg cmd g
+  while IFS= read -r seg; do
+    seg_words "$seg"
+    [ "${#SEG_WORDS[@]}" -gt 0 ] || continue
+    cmd="${SEG_WORDS[0]//[\'\"]/}"
+    case "$cmd" in
+      cd|pushd) g="$(resolve_dir "${SEG_WORDS[1]:-}" "$d")"; [ -n "$g" ] && d="$g"; continue ;;
+      git) g="$(git_c_dir "$d" "${SEG_WORDS[@]}")"; [ -n "$g" ] && d="$g" ;;
+    esac
+    break
+  done <<EOF_SEGS
+$(split_segments "$1")
+EOF_SEGS
+  printf '%s' "$d"
+}
+
+# target_file: the file a file tool (Edit, Write, MultiEdit, NotebookEdit, Read) acts on.
+target_file() {
+  local f
+  f="$(json_get .tool_input.file_path)"
+  [ -n "$f" ] || f="$(json_get .tool_input.notebook_path)"
+  printf '%s' "$f"
+}
+
+# target_dir: the directory the tool acts on: the file's nearest existing parent, the Bash
+# command's cd / git -C target, else work_dir (Stop, SessionStart, other tools).
+target_dir() {
+  local f d c
+  f="$(target_file)"
+  if [ -n "$f" ]; then
+    case "$f" in /*) ;; *) f="$(work_dir)/$f" ;; esac
+    d="$(dirname -- "$f")"
+    while [ ! -d "$d" ] && [ "$d" != / ]; do d="$(dirname -- "$d")"; done
+    printf '%s' "$d"; return 0
+  fi
+  c="$(json_get .tool_input.command)"
+  if [ -n "$c" ]; then bash_target_dir "$c" "$(work_dir)"; return 0; fi
+  work_dir
+}
+
+# repo_root: top level of the git work tree the tool acts on (see target_dir), or fail.
 repo_root() {
   have git || return 1
-  git -C "$(work_dir)" rev-parse --show-toplevel 2>/dev/null
+  git -C "$(target_dir)" rev-parse --show-toplevel 2>/dev/null
+}
+
+# Per-session record of the repos each agent touched (main agent = "main"), outside any repo so a
+# multi-repo root session can find them at Stop / SubagentStop.
+harness_state_base() { printf '%s/arffornia-harness' "${XDG_STATE_HOME:-$HOME/.local/state}"; }
+safe_name() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_'; }
+# touched_file [agent]: <base>/<session>/<agent>.touched (agent defaults to the input agent_id).
+touched_file() {
+  local sid a
+  sid="$(json_get .session_id)"; [ -n "$sid" ] || return 1
+  a="${1-$(json_get .agent_id)}"; [ -n "$a" ] || a=main
+  printf '%s/%s/%s.touched' "$(harness_state_base)" "$(safe_name "$sid")" "$(safe_name "$a")"
+}
+# record_touched <dir>: append the repo root of <dir> to this agent's touched file (deduped).
+record_touched() {
+  local root f
+  root="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 0
+  f="$(touched_file)" || return 0
+  if [ ! -d "$(dirname "$f")" ]; then
+    mkdir -p "$(dirname "$f")" 2>/dev/null || return 0
+    find "$(harness_state_base)" -mindepth 1 -maxdepth 1 -type d -mtime +7 -exec rm -rf {} + 2>/dev/null || :
+  fi
+  grep -qxF "$root" "$f" 2>/dev/null || printf '%s\n' "$root" >> "$f" 2>/dev/null || :
+  return 0
+}
+
+# seg_modifies <segment>: does this simple command look like it writes files? Unsure means yes:
+# a false yes only costs a gate run on an unchanged tree.
+seg_modifies() {
+  local s sub i
+  s="$(printf '%s' "$1" | sed -E 's#[0-9]*>>?[[:space:]]*/dev/(null|stderr|stdout)##g; s#[0-9]*>[[:space:]]*$##')"
+  case "$s" in *">"*) return 0 ;; esac
+  seg_words "$1"
+  [ "${#SEG_WORDS[@]}" -gt 0 ] || return 1
+  case "$(basename -- "${SEG_WORDS[0]//[\'\"]/}")" in
+    cd|pushd|popd|ls|cat|head|tail|less|more|grep|rg|egrep|fgrep|wc|echo|printf|pwd|test|'['|which|type|\
+    jq|yq|stat|file|diff|tree|sort|uniq|cut|tr|date|true|false|sleep|du|df|readlink|basename|dirname|\
+    ps|id|whoami|hostname|uname|column|bat|nl|od|xxd|sha1sum|sha256sum|shasum|md5sum|awk|gh|man|\#*) return 1 ;;
+    sed) case " ${SEG_WORDS[*]} " in *" -i"*|*" --in-place"*) return 0 ;; esac; return 1 ;;
+    find) case " ${SEG_WORDS[*]} " in *" -delete "*|*" -exec "*|*" -execdir "*) return 0 ;; esac; return 1 ;;
+    git)
+      i=1
+      while [ "$i" -lt "${#SEG_WORDS[@]}" ]; do
+        case "${SEG_WORDS[$i]}" in -C|-c|--git-dir|--work-tree) i=$((i+2)) ;; -*) i=$((i+1)) ;; *) break ;; esac
+      done
+      sub="${SEG_WORDS[$i]:-}"
+      case "$sub" in
+        ''|status|log|diff|show|rev-parse|ls-files|ls-tree|grep|blame|describe|remote|fetch|config|branch|\
+        cat-file|shortlog|reflog|for-each-ref|show-ref|symbolic-ref|merge-base|rev-list|name-rev|var|help|version|push) return 1 ;;
+      esac
+      return 0 ;;
+  esac
+  return 0
+}
+
+# bash_modified_dirs <cmd> <start dir>: one line per directory a segment that writes runs in
+# (following cd / pushd and git -C).
+bash_modified_dirs() {
+  local d="$2" seg cmd g
+  while IFS= read -r seg; do
+    seg_words "$seg"
+    [ "${#SEG_WORDS[@]}" -gt 0 ] || continue
+    cmd="${SEG_WORDS[0]//[\'\"]/}"
+    case "$cmd" in
+      cd|pushd) g="$(resolve_dir "${SEG_WORDS[1]:-}" "$d")"; [ -n "$g" ] && d="$g"; continue ;;
+    esac
+    seg_modifies "$seg" || continue
+    g=""; [ "$cmd" = git ] && g="$(git_c_dir "$d" "${SEG_WORDS[@]}")"
+    printf '%s\n' "${g:-$d}"
+  done <<EOF_SEGS
+$(split_segments "$1")
+EOF_SEGS
 }
 
 # Per-worktree state dir (check cache, reminders) and shared cache dir (gh data).

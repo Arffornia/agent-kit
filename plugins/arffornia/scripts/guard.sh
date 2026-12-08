@@ -13,7 +13,7 @@ have jq || have python3 || exit 0
 # agent to record harness feedback (the guard may be wrong, or something keeps leading here).
 friction() {
   local g f k sid n
-  g="$(git -C "$(work_dir)" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
+  g="$(git -C "$(target_dir)" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
   mkdir -p "$g/claude-harness" 2>/dev/null || return 0
   f="$g/claude-harness/guard-hits"
   sid="$(json_get .session_id)"; [ -n "$sid" ] || sid=nosession
@@ -75,9 +75,11 @@ check_generated() { # <abs path>
 }
 
 # ---------- Bash ------------------------------------------------------------------------
-current_branch() { git -C "$(work_dir)" symbolic-ref --quiet --short HEAD 2>/dev/null || true; }
-tree_dirty_tracked() { [ -n "$(git -C "$(work_dir)" status --porcelain --untracked-files=no 2>/dev/null)" ]; }
-tree_has_untracked() { [ -n "$(git -C "$(work_dir)" ls-files -o --exclude-standard 2>/dev/null | head -1)" ]; }
+# The repo a git segment acts on: its -C dir, else the dir earlier `cd` segments moved to.
+git_here() { printf '%s' "${seg_git:-${seg_dir:-$(work_dir)}}"; }
+current_branch() { git -C "$(git_here)" symbolic-ref --quiet --short HEAD 2>/dev/null || true; }
+tree_dirty_tracked() { [ -n "$(git -C "$(git_here)" status --porcelain --untracked-files=no 2>/dev/null)" ]; }
+tree_has_untracked() { [ -n "$(git -C "$(git_here)" ls-files -o --exclude-standard 2>/dev/null | head -1)" ]; }
 is_protected() { case "$1" in main|master|refs/heads/main|refs/heads/master|origin/main|origin/master) return 0;; esac; return 1; }
 
 check_push() { # words after "push"
@@ -149,7 +151,7 @@ is_infra_target() {
 }
 
 check_segment() { # one simple command
-  local seg="$1" words=() w cmd i seg_gh_repo=""
+  local seg="$1" words=() w cmd i seg_gh_repo="" seg_git=""
   # shellcheck disable=SC2206
   read -r -a words <<<"$seg" || true
   [ "${#words[@]}" -gt 0 ] || return 0
@@ -169,6 +171,7 @@ check_segment() { # one simple command
   cmd="${cmd//[\'\"]/}"
 
   if [ "$cmd" = git ]; then
+    seg_git="$(git_c_dir "$seg_dir" "${words[@]}")"
     # Skip git global options (-C dir, -c k=v, --git-dir=...).
     i=1
     while [ "$i" -lt "${#words[@]}" ]; do
@@ -207,10 +210,9 @@ check_segment() { # one simple command
   fi
 
   if [ "$cmd" = cd ] || [ "$cmd" = pushd ]; then
-    local to="${words[1]:-$HOME}"
-    to="${to//[\'\"]/}"
-    case "$to" in "~"*) to="$HOME${to#\~}" ;; /*) ;; *) to="$seg_dir/$to" ;; esac
-    [ -d "$to" ] && seg_dir="$to"
+    local to
+    to="$(resolve_dir "${words[1]:-}" "$seg_dir")"
+    [ -n "$to" ] && seg_dir="$to"
     return 0
   fi
 
@@ -263,16 +265,23 @@ case "$tool" in
     cmd="$(json_get .tool_input.command)"
     [ -n "$cmd" ] || exit 0
     # Split on ; && || | and newlines; also look inside $( ) roughly by dropping the markers.
-    segs="$(printf '%s\n' "$cmd" | tr ';|&`()' '\n\n\n\n\n\n' | sed 's/^[[:space:]]*\$*//')"   # portable-ok (|& is data here)
+    segs="$(split_segments "$cmd")"
     seg_dir="$(work_dir)"
     while IFS= read -r seg; do
       check_segment "$seg"
     done <<<"$segs"
+    # Allowed: remember each repo it may change as this session found it (review gate baseline).
+    while IFS= read -r d; do
+      [ -n "$d" ] && ( cd "$d" 2>/dev/null && record_session_tree ) || :
+    done <<EOF_DIRS
+$(bash_modified_dirs "$cmd" "$(work_dir)")
+EOF_DIRS
     ;;
   Edit|Write|MultiEdit|NotebookEdit)
     f="$(json_get .tool_input.file_path)"
     [ -n "$f" ] || f="$(json_get .tool_input.notebook_path)"
     [ -n "$f" ] && check_generated "$f"
+    ( cd "$(target_dir)" 2>/dev/null && record_session_tree ) || :
     ;;
   Read)
     f="$(json_get .tool_input.file_path)"

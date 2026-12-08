@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# The check gate and the review gate, shared by stop.sh (Stop) and subagent-stop.sh
+# (SubagentStop). Sourced after lib.sh, never executed. A gate never exits: it sets GATE_BLOCK
+# (reason to block) or REVIEW_NOTE (one-time note), and the caller decides how to answer.
+#
+#  Check gate: when the branch has changes, `make check` must pass. A pass is cached per tree
+#  state (HEAD + diff + untracked content), so an unchanged tree is never rebuilt. With
+#  stop_hook_active=true it only re-runs if the tree changed since the last failure.
+#  Review gate: when this session changed the work tree (vs the tree recorded at SessionStart or
+#  at the first edit), the branch changes at least ARFFORNIA_REVIEW_MIN_LINES lines of code
+#  (default 10; docs, lockfiles and generated files excluded) and the current tree has no review
+#  stamp, ask ONCE per tree state for the arffornia:review skill. Fixes after a review change the
+#  tree, so the next stop asks for a delta review; at most ARFFORNIA_REVIEW_MAX_ROUNDS rounds
+#  (default 3) per branch.
+
+GATE_BLOCK=""
+REVIEW_NOTE=""
+
+# gate_prepare <root>: cd into the repo; sets sd, base, head, porcelain. Fails when there is
+# nothing to gate (no commit yet, or no change on the branch).
+gate_prepare() {
+  cd "$1" 2>/dev/null || return 1
+  git rev-parse --verify --quiet HEAD >/dev/null || return 1
+  sd="$(state_dir)" || return 1
+  base="$(base_rev)"
+  head="$(git rev-parse HEAD 2>/dev/null || echo none)"
+  porcelain="$(git status --porcelain 2>/dev/null || true)"
+  [ -n "$porcelain" ] || [ "$base" != "$head" ]
+}
+
+tree_key() {
+  {
+    git rev-parse HEAD
+    git diff HEAD
+    git ls-files -o --exclude-standard | while IFS= read -r u; do
+      [ -f "$u" ] && { printf '%s ' "$u"; hash_stdin < "$u"; }
+    done
+  } 2>/dev/null | hash_stdin
+}
+
+# check_gate <stop_hook_active> [where]: run in the repo after gate_prepare.
+check_gate() {
+  local active="$1" where="${2:-}" key log
+  has_make_target check && have make || return 0
+  key="$(tree_key)"
+  [ "$(cat "$sd/check-ok" 2>/dev/null || true)" != "$key" ] || return 0
+  # Stopped again without changing anything since the failure: let it stop (it must report red).
+  if [ "$active" = "true" ] && [ "$(cat "$sd/check-failed" 2>/dev/null || true)" = "$key" ]; then return 0; fi
+  log="$sd/check.log"
+  if make check >"$log" 2>&1 </dev/null; then
+    printf '%s\n' "$key" > "$sd/check-ok"; rm -f "$sd/check-failed"
+  else
+    printf '%s\n' "$key" > "$sd/check-failed"
+    GATE_BLOCK="${where:+$where: }make check fails, so the work is not done. Fix it and stop again, or, if it cannot be fixed here, tell the user it is red and why (full log: $log). Last 40 lines:
+$(tail -n 40 "$log")"
+  fi
+  return 0
+}
+
+# review_state: run in the repo after gate_prepare. Sets RG_LINES, RG_TREE.
+# Returns 0 = needs a review, 1 = no review needed, 2 = reviewed (stamp matches).
+review_state() {
+  local min="${ARFFORNIA_REVIEW_MIN_LINES:-10}" sf start delta stamped
+  [ "${ARFFORNIA_SKIP_REVIEW:-}" = "1" ] && return 1
+  RG_LINES="$(code_lines_changed "$base")"
+  [ "${RG_LINES:-0}" -ge "$min" ] || return 1
+  RG_TREE="$(snapshot_tree)" || return 1
+  # A session that changed no code (questions, reading, reporting, a PROGRESS.md handoff) is
+  # never asked to review.
+  if sf="$(session_tree_file)" && [ -f "$sf" ]; then
+    start="$(cat "$sf")"
+    [ "$start" = "$RG_TREE" ] && return 1
+    delta="$(code_lines_between "$start" "$RG_TREE")" && [ "$delta" = 0 ] && return 1
+  fi
+  # Reviewed: the stamped tree, or a tree that differs from it only in docs/lockfiles/generated files.
+  stamped="$(kv_get "$sd/review-stamp" tree)"
+  if [ -n "$stamped" ] && { [ "$stamped" = "$RG_TREE" ] || { delta="$(code_lines_between "$stamped" "$RG_TREE")" && [ "$delta" = 0 ]; }; }; then
+    return 2
+  fi
+  return 0
+}
+
+# review_gate [root]: run in the repo after gate_prepare. With a root, the messages name the repo
+# and tell the agent to run the review from inside it.
+review_gate() {
+  local root="${1:-}" cap="${ARFFORNIA_REVIEW_MAX_ROUNDS:-3}" rc=0 st branch round blocking what where="" inside=""
+  review_state || rc=$?
+  [ "$rc" = 1 ] && return 0
+  if [ -n "$root" ]; then
+    where="Repo $root: "
+    inside=" from inside that repo: prefix every command with \`cd $root &&\` (the skill and review-stamp.sh work on the repo of the current directory)"
+  fi
+  st="$sd/review-stamp"
+  branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo detached)"
+  round=0
+  [ "$(kv_get "$st" branch)" = "$branch" ] && round="$(kv_get "$st" round)"
+  case "$round" in ''|*[!0-9]*) round=0 ;; esac
+  if [ "$rc" = 2 ]; then
+    blocking="$(kv_get "$st" blocking)"
+    if [ "${blocking:-0}" != "0" ] && [ "$(cat "$sd/review-blocking-told" 2>/dev/null || true)" != "$RG_TREE" ]; then
+      printf '%s\n' "$RG_TREE" > "$sd/review-blocking-told"
+      REVIEW_NOTE="${REVIEW_NOTE:+$REVIEW_NOTE
+}- ${where}The review of this tree confirmed $blocking blocking finding(s) and the tree has not changed since. Fix them (the next stop asks for a short delta review), or tell the user which ones you left open and why. Label each finding: bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/review-stamp.sh\" label <id> fixed|wrong|intended|noise."
+    fi
+    return 0
+  fi
+  [ "$(cat "$sd/review-asked" 2>/dev/null || true)" = "$RG_TREE" ] && return 0   # asked once for this tree
+  printf '%s\n' "$RG_TREE" > "$sd/review-asked"
+  if [ "$round" -ge "$cap" ]; then
+    REVIEW_NOTE="${REVIEW_NOTE:+$REVIEW_NOTE
+}- ${where}Review round cap reached ($round/$cap on $branch): the changes made after the last review are not independently reviewed. Say so in your report (\"not re-reviewed after round $round\") and suggest splitting the change if it keeps moving."
+    return 0
+  fi
+  what="Run the arffornia:review skill now (in-session mode)$inside"
+  [ "$round" -gt 0 ] && what="Run the arffornia:review skill now for round $((round+1))/$cap: a delta review of what changed since the last review (the skill reads the range from the stamp)$inside"
+  GATE_BLOCK="${where}Before handing back: this session changed code, the branch now differs from its base by $RG_LINES lines of code, and the current tree has no independent review. The harness rule set by the repository owner (agent-kit GOLDEN_PRINCIPLES #9, docs/HARNESS.md) is that every such change gets one before hand-back, even when the prompt did not mention it. $what. It sends fresh finder and verifier subagents over the diff (they never saw this conversation), keeps only confirmed findings and writes a review stamp. Then fix the confirmed blocking and major findings, or explain in your report why not. If the user asked for no review, they can set ARFFORNIA_SKIP_REVIEW=1."
+  return 0
+}
+
+# gate_repos <stop_hook_active> <file of repo roots> [skip root]: both gates over each repo
+# (check first; the review gate only after a green check). Block reasons are joined in GATE_BLOCK.
+gate_repos() {
+  local active="$1" list="$2" skip="${3:-}" r blocks=""
+  [ -f "$list" ] || return 0
+  while IFS= read -r r; do
+    [ -n "$r" ] && [ "$r" != "$skip" ] || continue
+    gate_prepare "$r" || continue
+    GATE_BLOCK=""
+    check_gate "$active" "Repo $r"
+    [ -z "$GATE_BLOCK" ] && review_gate "$r"
+    [ -n "$GATE_BLOCK" ] && blocks="${blocks:+$blocks
+
+}$GATE_BLOCK"
+  done < "$list"
+  GATE_BLOCK="$blocks"
+  return 0
+}

@@ -44,7 +44,7 @@ jq . plugins/arffornia/hooks/hooks.json templates/.claude/settings.json >/dev/nu
   exact documented formats and validate.
 - Hook scripts: portable bash (macOS bash 3.2 + Linux), `set -euo pipefail`, guard every
   `grep` in a pipeline with `|| true`, quiet no-op when a tool is missing or outside a git repo,
-  state only under `.git/claude-harness/` (the review snapshots also write ordinary loose git
+  state only under `.git/claude-harness/` (except `track.sh`'s per-session touched-repo list under `$XDG_STATE_HOME`; the review snapshots also write ordinary loose git
   objects, which `git gc` prunes). Block messages say why and what to do instead.
   Keep SessionStart, PreToolUse and SessionEnd under ~2 s. Add a case to `tests/run.sh` for
   every behaviour change.

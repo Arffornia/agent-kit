@@ -7,7 +7,31 @@ set -euo pipefail
 read_input
 
 have git || exit 0
-root="$(repo_root)" || exit 0
+
+# workspace_card <dir>: a session started at a multi-repo root (not a repo, repos below it).
+# Kept to a glob and a few files: a git status over 150 worktrees would blow the start budget.
+workspace_card() {
+  local d="$1" n=0 g handoff card
+  for g in "$d"/*/.git; do [ -e "$g" ] && n=$((n+1)); done
+  [ "$n" -gt 0 ] || return 0
+  card="Workspace card (arffornia harness, generated at session start)
+$d is the multi-repo root, not a git repo: $n repos and worktrees sit below it.
+Work in one repo per task: \`cd <repo> && ...\` in Bash, absolute paths in Edit/Write.
+The hooks follow the target: guards, format+lint and the make check + review gates apply to the
+repo each edit or command touches; subagents are gated at SubagentStop for the repos they touched."
+  # shellcheck disable=SC2012
+  handoff="$(ls -t "$d"/ops/handoff-*.md 2>/dev/null | head -1 || true)"
+  [ -n "$handoff" ] && card="$card
+Latest handoff: $handoff (read it first)."
+  [ -f "$d/CLAUDE.md" ] && card="$card
+Workspace rules: $d/CLAUDE.md"
+  emit_context SessionStart "$card"
+}
+
+if ! root="$(repo_root)"; then
+  workspace_card "$(work_dir)"
+  exit 0
+fi
 cd "$root"
 git rev-parse --verify --quiet HEAD >/dev/null || exit 0   # no commit yet
 record_session_tree   # the review gate only asks when this session changed the tree

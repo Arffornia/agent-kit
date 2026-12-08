@@ -5,7 +5,7 @@
 set -uo pipefail
 S="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-export ARFFORNIA_NO_GH=1 GIT_CONFIG_GLOBAL=/dev/null
+export ARFFORNIA_NO_GH=1 GIT_CONFIG_GLOBAL=/dev/null XDG_STATE_HOME="$T/state"
 pass=0; fail=0
 ok()  { pass=$((pass+1)); printf 'PASS %s\n' "$1"; }
 ko()  { fail=$((fail+1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '     %s\n' "$2"; }
@@ -310,6 +310,89 @@ ps "No, I said use make check, not npm test"; ctx | grep -q 'harness-feedback' &
 ps "Non, je t'ai dit de ne pas toucher au lockfile"; ctx | grep -q 'harness-feedback' && ok "prompt-signals: French correction" || ko "signals fr" "$OUT"
 ps "Add a settings button to the launcher"; [ -z "$OUT" ] && ok "prompt-signals: silent on a normal prompt" || ko "signals silent" "$OUT"
 ps "Fix the #nonce handling"; [ -z "$OUT" ] && ok "prompt-signals: no false hit inside words" || ko "signals word" "$OUT"
+
+# ---------- multi-repo root session (cwd is not a repo; repos sit below it) ----------
+W="$T/ws"; M="$W/m"; mkdir -p "$W"
+git init -q --bare "$T/m.git"; git init -q -b main "$M"
+(
+  cd "$M" || exit 1
+  git config user.email t@example.invalid; git config user.name test; git config commit.gpgsign false
+  git remote add origin "$T/m.git"
+  printf 'check:\n\t@echo run >> .runs\nfmt:\n\t@if [ -n "$(FILE)" ]; then sed -i.bak '"'"'s/  *$$//'"'"' $(FILE) && rm -f $(FILE).bak; fi\n' > Makefile
+  printf '.runs\n' > .gitignore; mkdir -p src; echo x > src/a.txt; git add -A; git commit -qm init
+  git push -q origin main 2>/dev/null; git fetch -q origin; git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+  git switch -qc feat/3-ws
+)
+MT="$(git -C "$M" rev-parse --show-toplevel)"
+SD="$T/state/arffornia-harness/sw"
+wh() { # <script> <json>: hook run from the root
+  local e="$T/err"; RC=0
+  OUT="$(printf '%s' "$2" | CLAUDE_PROJECT_DIR="$W" bash "$S/$1" 2>"$e")" || RC=$?
+  ERR="$(cat "$e")"
+}
+wj() { # <tool> <tool_input json> [agent_id] -> hook input from the root
+  jq -nc --arg c "$W" --arg t "$1" --argjson i "$2" --arg a "${3:-}" \
+    '{session_id:"sw",cwd:$c,tool_name:$t,tool_input:$i} + (if $a == "" then {} else {agent_id:$a} end)'
+}
+mruns() { wc -l < "$M/.runs" 2>/dev/null | tr -d ' ' || echo 0; }
+
+wh session-start.sh "{\"cwd\":\"$W\",\"source\":\"startup\"}"
+ctx | grep -q 'multi-repo root, not a git repo: 1 repos' && ok "root session: workspace card" || ko "workspace card" "$OUT"
+printf 'x   \n' > "$M/src/p.txt"
+wh post-edit.sh "$(wj Edit "$(jq -nc --arg p "$M/src/p.txt" '{file_path:$p}')")"
+ctx | grep -q 'Formatted src/p.txt' && [ "$(cat "$M/src/p.txt")" = x ] && ok "root session: post-edit formats a file in a repo below" || ko "root post-edit" "$OUT"
+rm -f "$M/src/p.txt"
+wb() { # <expect> <command>: guard from the root
+  wh guard.sh "$(wj Bash "$(jq -nc --arg c "$2" '{command:$c}')")"
+  local got=allow; [ "$RC" = 2 ] && got=block
+  if [ "$got" = "$1" ]; then ok "guard $1 (root cwd): $2"; else ko "guard $1 (root cwd): $2" "got $got rc=$RC $ERR"; fi
+}
+wb block "cd $M && git push origin main"
+wb allow "cd $M && git push"
+git -C "$M" switch -q main
+wb block "cd $M && git push"
+wb block "git -C $M push -u origin"
+wb block "cd m; git push"
+git -C "$M" switch -q feat/3-ws
+wh guard.sh "$(wj Write "$(jq -nc --arg p "$M/src/generated/x.json" '{file_path:$p}')")"
+[ "$RC" = 2 ] && ok "guard (root cwd): generated path inside a repo below" || ko "root generated" "$ERR"
+
+# Touched-repo tracking (track.sh).
+wh track.sh "$(wj Bash '{"command":"cd m && git status && ls src"}' a1)"
+[ ! -f "$SD/a1.touched" ] && ok "track: read-only Bash records nothing" || ko "track read-only" "$(cat "$SD/a1.touched")"
+wh guard.sh "$(wj Write "$(jq -nc --arg p "$M/src/big.txt" '{file_path:$p}')" a1)"   # records the start tree
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do echo "code $i" >> "$M/src/big.txt"; done
+wh track.sh "$(wj Write "$(jq -nc --arg p "$M/src/big.txt" '{file_path:$p}')" a1)"
+wh track.sh "$(wj Bash "$(jq -nc --arg c "cd $M && echo y > src/y.txt" '{command:$c}')" a1)"
+[ "$(cat "$SD/a1.touched" 2>/dev/null)" = "$MT" ] && ok "track: Edit and writing Bash record the repo once" || ko "track records" "$(cat "$SD/a1.touched" 2>/dev/null)"
+wh track.sh "$(wj Bash "$(jq -nc --arg c "git -C $M commit -qm x" '{command:$c}')" a2)"
+[ "$(cat "$SD/a2.touched" 2>/dev/null)" = "$MT" ] && ok "track: git -C <repo> commit records the repo" || ko "track git -C" "$(cat "$SD/a2.touched" 2>/dev/null)"
+rm -f "$SD/a2.touched" "$M/src/y.txt"
+
+# SubagentStop.
+sub() { wh subagent-stop.sh "{\"session_id\":\"sw\",\"agent_id\":\"${1:-a1}\",\"cwd\":\"$W\",\"stop_hook_active\":${2:-false}}"; }
+sub
+printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && printf '%s' "$OUT" | grep -q 'arffornia:review' && printf '%s' "$OUT" | grep -qF "cd $MT &&" \
+  && ok "SubagentStop blocks an unreviewed repo the subagent changed" || ko "subagent block" "$OUT"
+[ "$(mruns)" = 1 ] && ok "SubagentStop ran make check in that repo" || ko "subagent check" "runs=$(mruns)"
+sub a1 true; [ -z "$OUT" ] && ok "SubagentStop: stop_hook_active, same tree: no loop" || ko "subagent loop" "$OUT"
+sub a9; [ -z "$OUT" ] && ok "SubagentStop: an agent that touched nothing passes" || ko "subagent untouched" "$OUT"
+(cd "$M" && bash "$S/review-stamp.sh" record --level low --counts "Findings: 0 · risk: low" >/dev/null)
+rm -f "$(git -C "$M" rev-parse --absolute-git-dir)/claude-harness/review-asked"
+sub; [ -z "$OUT" ] && ok "SubagentStop passes with a stamp for the tree" || ko "subagent stamped" "$OUT"
+
+# Main Stop at the root: one-time summary of unstamped subagent repos, then gates for its own repos.
+echo "code 16" >> "$M/src/big.txt"
+mst() { wh stop.sh "{\"session_id\":\"sw\",\"cwd\":\"$W\",\"stop_hook_active\":${1:-false}}"; }
+mst
+printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && printf '%s' "$OUT" | grep -qF -- "- $MT (" \
+  && ok "root Stop lists repos subagents left unreviewed" || ko "root summary" "$OUT"
+mst; [ -z "$OUT" ] && ok "root Stop: the list is shown once" || ko "root summary once" "$OUT"
+mst true; [ -z "$OUT" ] && ok "root Stop: no loop on stop_hook_active" || ko "root summary loop" "$OUT"
+wh track.sh "$(wj Edit "$(jq -nc --arg p "$M/src/big.txt" '{file_path:$p}')")"
+mst; printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && printf '%s' "$OUT" | grep -qF "Repo $MT: Before handing back" \
+  && ok "root Stop gates the repos the main agent touched" || ko "root main gate" "$OUT"
+mst true; [ -z "$OUT" ] && ok "root Stop: main gate asks once per tree" || ko "root main once" "$OUT"
 
 # ---------- outside a repo ----------
 for s in session-start guard post-edit stop handoff issue-context prompt-signals; do

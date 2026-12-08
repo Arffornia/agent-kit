@@ -376,10 +376,16 @@ wh subagent-stop.sh "{\"session_id\":\"sw\",\"agent_id\":\"a3\",\"cwd\":\"$W\",\
 [ -f "$SD/a3.touched" ] && [ -z "$OUT" ] && [ "$(mruns)" = 0 ] && ok "SubagentStop: a subagent that left the tree unchanged is not gated" || ko "subagent reader" "out=$OUT runs=$(mruns)"
 sub() { wh subagent-stop.sh "{\"session_id\":\"sw\",\"agent_id\":\"${1:-a1}\",\"cwd\":\"$W\",\"stop_hook_active\":${2:-false}}"; }
 sub
-printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && printf '%s' "$OUT" | grep -q 'arffornia:review' && printf '%s' "$OUT" | grep -qF "cd $MT &&" \
+printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && printf '%s' "$OUT" | grep -q 'arffornia:review' && printf '%s' "$OUT" | jq -r .reason | grep -qF "cd \"$MT\" &&" \
   && ok "SubagentStop blocks an unreviewed repo the subagent changed" || ko "subagent block" "$OUT"
 [ "$(mruns)" = 1 ] && ok "SubagentStop ran make check in that repo" || ko "subagent check" "runs=$(mruns)"
 sub a1 true; [ -z "$OUT" ] && ok "SubagentStop: stop_hook_active, same tree: no loop" || ko "subagent loop" "$OUT"
+wh stop.sh "{\"session_id\":\"sw\",\"cwd\":\"$M\"}"
+printf '%s' "$OUT" | grep -q 'arffornia:review' && ok "main Stop in the repo still asks after a subagent was asked on the same tree" || ko "main after subagent ask" "$OUT"
+wh guard.sh "$(wj Bash "$(jq -nc --arg c 'cd "$HOME/m" && touch src/z.txt' '{command:$c}')" a4)"
+HOME="$W" bash -c "printf '%s' '$(wj Bash "$(jq -nc --arg c 'cd "$HOME/m" && touch src/z.txt' '{command:$c}')" a4)' | bash '$S/track.sh'"
+[ "$(cat "$SD/a4.touched" 2>/dev/null)" = "$MT" ] && ok "track: cd \"\$HOME/<repo>\" is followed" || ko "track HOME" "$(cat "$SD/a4.touched" 2>/dev/null)"
+rm -f "$SD/a4.touched" "$SD/a4.start"
 sub a9; [ -z "$OUT" ] && ok "SubagentStop: an agent that touched nothing passes" || ko "subagent untouched" "$OUT"
 (cd "$M" && bash "$S/review-stamp.sh" record --level low --counts "Findings: 0 · risk: low" >/dev/null)
 rm -f "$(git -C "$M" rev-parse --absolute-git-dir)/claude-harness/review-asked"

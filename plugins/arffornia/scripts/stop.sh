@@ -34,14 +34,14 @@ feedback() { # <text> : non-error feedback, the conversation continues once
 main_list="$(touched_file main 2>/dev/null || true)"
 
 # Subagent repos with code changes and no review stamp for their current tree, told once per set.
-subagent_summary() {
-  local dir all r rc pending="" k
+subagent_summary() { # [root gated by the caller]
+  local skip="${1:-}" dir all r rc pending="" k
   [ -n "$main_list" ] || return 0
   dir="$(dirname "$main_list")"
   [ -d "$dir" ] || return 0
   all="$(for f in "$dir"/*.touched; do [ -f "$f" ] && [ "$f" != "$main_list" ] && cat "$f"; done 2>/dev/null | sort -u || true)"
   while IFS= read -r r; do
-    [ -n "$r" ] || continue
+    [ -n "$r" ] && [ "$r" != "$skip" ] || continue
     grep -qxF "$r" "$main_list" 2>/dev/null && continue   # already gated above
     gate_prepare "$r" || continue
     rc=0; review_state || rc=$?
@@ -83,6 +83,8 @@ check_gate "$active"
 [ -n "$GATE_BLOCK" ] && block_with "$GATE_BLOCK"
 review_gate
 [ -n "$GATE_BLOCK" ] && block_with "$GATE_BLOCK"
+subagent_summary "$root"
+cd "$root"
 
 # Reminders never chain on a hook-driven continuation (review notes still reach the agent once).
 if [ "$active" = "true" ]; then

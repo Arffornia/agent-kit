@@ -80,15 +80,17 @@ review_state() {
   return 0
 }
 
-# review_gate [root]: run in the repo after gate_prepare. With a root, the messages name the repo
-# and tell the agent to run the review from inside it.
+# review_gate [root] [asker]: run in the repo after gate_prepare. With a root, the messages name
+# the repo and tell the agent to run the review from inside it. The "asked once per tree" marker
+# is per asker (main or a subagent id), so a subagent that ignores the request does not use up
+# the main agent's.
 review_gate() {
-  local root="${1:-}" cap="${ARFFORNIA_REVIEW_MAX_ROUNDS:-3}" rc=0 st branch round blocking what where="" inside=""
+  local root="${1:-}" asked="$sd/review-asked${2:+-$(safe_name "$2")}" cap="${ARFFORNIA_REVIEW_MAX_ROUNDS:-3}" rc=0 st branch round blocking what where="" inside=""
   review_state || rc=$?
   [ "$rc" = 1 ] && return 0
   if [ -n "$root" ]; then
     where="Repo $root: "
-    inside=" from inside that repo: prefix every command with \`cd $root &&\` (the skill and review-stamp.sh work on the repo of the current directory)"
+    inside=" from inside that repo: prefix every command with \`cd \"$root\" &&\` (the skill and review-stamp.sh work on the repo of the current directory)"
   fi
   st="$sd/review-stamp"
   branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo detached)"
@@ -104,8 +106,8 @@ review_gate() {
     fi
     return 0
   fi
-  [ "$(cat "$sd/review-asked" 2>/dev/null || true)" = "$RG_TREE" ] && return 0   # asked once for this tree
-  printf '%s\n' "$RG_TREE" > "$sd/review-asked"
+  [ "$(cat "$asked" 2>/dev/null || true)" = "$RG_TREE" ] && return 0   # asked once for this tree
+  printf '%s\n' "$RG_TREE" > "$asked"
   if [ "$round" -ge "$cap" ]; then
     REVIEW_NOTE="${REVIEW_NOTE:+$REVIEW_NOTE
 }- ${where}Review round cap reached ($round/$cap on $branch): the changes made after the last review are not independently reviewed. Say so in your report (\"not re-reviewed after round $round\") and suggest splitting the change if it keeps moving."
@@ -117,17 +119,17 @@ review_gate() {
   return 0
 }
 
-# gate_repos <stop_hook_active> <file of repo roots> [skip root]: both gates over each repo
+# gate_repos <stop_hook_active> <file of repo roots> [skip root] [asker]: both gates over each repo
 # (check first; the review gate only after a green check). Block reasons are joined in GATE_BLOCK.
 gate_repos() {
-  local active="$1" list="$2" skip="${3:-}" r blocks=""
+  local active="$1" list="$2" skip="${3:-}" asker="${4:-}" r blocks=""
   [ -f "$list" ] || return 0
   while IFS= read -r r; do
     [ -n "$r" ] && [ "$r" != "$skip" ] || continue
     gate_prepare "$r" || continue
     GATE_BLOCK=""
     check_gate "$active" "Repo $r"
-    [ -z "$GATE_BLOCK" ] && review_gate "$r"
+    [ -z "$GATE_BLOCK" ] && review_gate "$r" "$asker"
     [ -n "$GATE_BLOCK" ] && blocks="${blocks:+$blocks
 
 }$GATE_BLOCK"

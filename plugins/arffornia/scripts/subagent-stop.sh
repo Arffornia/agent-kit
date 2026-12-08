@@ -21,7 +21,7 @@ trap 'rm -f "$changed"' EXIT
 while IFS= read -r r; do
   [ -n "$r" ] && agent_changed "$r" && printf '%s\n' "$r" >> "$changed"
 done < "$list"
-gate_repos "$(json_get .stop_hook_active)" "$changed"
+gate_repos "$(json_get .stop_hook_active)" "$changed" "" "sub-$(json_get .agent_id)"
 reason="$GATE_BLOCK"
 [ -n "$REVIEW_NOTE" ] && reason="${reason:+$reason
 

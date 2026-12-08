@@ -87,6 +87,7 @@ split_segments() { printf '%s\n' "$1" | tr ';|&`()' '\n\n\n\n\n\n' | sed 's/^[[:
 resolve_dir() {
   local to="${1//[\'\"]/}"
   [ -n "$to" ] || to="$HOME"
+  case "$to" in "\$HOME"*) to="$HOME${to#\$HOME}" ;; "\${HOME}"*) to="$HOME${to#\$\{HOME\}}" ;; esac
   case "$to" in "~"*) to="$HOME${to#\~}" ;; /*) ;; *) to="$2/$to" ;; esac
   [ -d "$to" ] && printf '%s' "$to"
   return 0
@@ -188,6 +189,7 @@ record_touched() {
     mkdir -p "$(dirname "$f")" 2>/dev/null || return 0
     find "$(harness_state_base)" -mindepth 1 -maxdepth 1 -type d -mtime +7 -exec rm -rf {} + 2>/dev/null || :
   fi
+  touch "$(dirname "$f")" 2>/dev/null || :   # pruning goes by the dir mtime: keep live sessions
   grep -qxF "$root" "$f" 2>/dev/null || printf '%s\n' "$root" >> "$f" 2>/dev/null || :
   return 0
 }

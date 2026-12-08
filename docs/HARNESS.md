@@ -87,13 +87,15 @@ worktrees but is not a repo itself. So the hooks resolve the repo from the tool'
 the edited or read file's directory, or the directory a Bash command's leading `cd <dir>` or
 `git -C <dir>` names; `cwd` is only the fallback. At the root, `session-start.sh` prints a short
 workspace card (newest `ops/handoff-*.md`, the root `CLAUDE.md`) instead of a repo card, and
-`stop.sh` gates the repos the main agent touched, then lists once the repos subagents changed
-that still have no review stamp for their current tree. The review baseline (the tree "as the
+`stop.sh` gates the repos the main agent touched. At the root and in a repo, the main Stop then
+lists once the repos subagents changed that still have no review stamp for their current tree.
+The "asked once per tree" marker is per agent, so a subagent that ignores its review request
+does not silence the main agent's. The review baseline (the tree "as the
 session found it") is recorded by `guard.sh` before the first change to each repo. The Bash
 write detection is a heuristic that errs towards recording: a false hit only costs a cached gate
 run on an unchanged tree.
 
-`plugins/arffornia/scripts/tests/run.sh` exercises every script in a throwaway repo (168 cases),
+`plugins/arffornia/scripts/tests/run.sh` exercises every script in a throwaway repo (171 cases),
 and `tests/portability.sh` rejects bash 4 and GNU-only constructs. The kit's CI runs both on
 Linux x86_64, Linux arm64 and macOS arm64 with the system `/bin/bash` 3.2.
 

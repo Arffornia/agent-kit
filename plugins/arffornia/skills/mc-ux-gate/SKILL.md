@@ -16,7 +16,11 @@ Brian's rule: nothing reaches him untested. "Technically possible" is not enough
 player who only sees the screen can do it, and that it looks right. Tonight's lesson (2026-12-08):
 the server-side `TutorialBot` passed every step while a real player was stuck, because the
 viewer page used `tutorial/first_power` and the tutorials `first_power`. Only the player-path
-playthrough found it.
+playthrough found it. Same night, second lesson: a GUI restyle that passed its own lint and a
+screenshot review moved the Space Elevator under a tip toast, whose click-to-dismiss ate the
+Launch click. Only re-running both playthroughs on the final main after the merge series caught
+it. Re-run them before every release tag; bisect with a detached worktree if one fails.
+Staging (the viewer page) sleeps 03:00-07:00 Europe/Paris (offhours-guard): no playthrough then.
 
 ## 1. Machine limits first
 

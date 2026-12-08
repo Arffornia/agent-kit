@@ -36,8 +36,8 @@ or page as a full URL with a one-line summary, grouped Decide / Review / Act / F
 | `harness-audit` | Find skills/agents that are too long, contradictory, unused, stale or unsafe | auto, **fork** | none (proposes pruning) |
 | `mc-machine` | Add a machine: spec 002 framework when it exists, else a checklist on today's code | auto (paths: machine, block entities, screens) | mod code, assets, lang, GameTests |
 | `mc-ui-check` | Check mod screens EN/FR at GUI scales: raw keys, overflow risk, literals | auto (paths: screens, lang, gui textures) | none; `--pseudo` writes `build/ui-check/en_xx.json` |
-| `mc-ux-gate` | Prove an in-game experience (tutorial, cinematic, HUD, screen, zone) before handoff: player-path playthrough, screenshots, UX rulebook P0 verdict | auto (paths: tutorials, screens, lang, tools/build) | runs the game under the shared lock; writes nothing but build outputs |
-| `mc-zone-build` | Build a zone (spawn, arena, market) with the tools/build DSL, auto-light, checks, preview screenshots | auto (paths: tools/build, zone data) | zone files, generated tiles and manifest |
+| `mc-ux-gate` | Prove an in-game experience (tutorial, cinematic, HUD, screen, zone) before handoff: player-path playthrough, screenshots, UX rulebook P0 verdict, judged by `ux-evaluator` (never self-graded; two rounds below 7/10: stop and ask) | auto (paths: tutorials, screens, lang, tools/build) | runs the game under the shared lock; writes nothing but build outputs |
+| `mc-zone-build` | Build a zone (spawn, arena, market) with the tools/build DSL, auto-light, checks, preview screenshots judged by `ux-evaluator` | auto (paths: tools/build, zone data) | zone files, generated tiles and manifest |
 | `harness-feedback` | The user corrected how the agent works, a guard fired twice, a skill misfired, friction or a better way: search, then append to or open a `harness-feedback` issue in agent-kit with evidence and a patch | auto (also hinted by hooks) | creates an issue or a comment in Arffornia/agent-kit; never edits the kit |
 | `learning-card` | Something genuinely state of the art Brian would want to learn: a short tech-watch card | auto | writes one card where `~/agent-playbook/veille/README.md` says (else `veille/inbox/`); never commits |
 | `noodle-arffornia` | Update `architecture/arffornia` in the docs repo: discover, drift, lint, headless export | auto (paths: `architecture/**`) | edits model/views/layouts, renders `docs/assets/diagrams/` |
@@ -53,6 +53,7 @@ or page as a full URL with a one-line summary, grouped Decide / Review / Act / F
 | `arffornia:test-writer` | Opus · high | Tests from acceptance criteria, independent of the implementation | Read, Glob, Grep, Bash, Write, Edit | `isolation: worktree` on the default branch: cannot see the implementation; writes only test paths |
 | `arffornia:verifier` | Sonnet · high | Run the real thing and return PASS/FAIL/NOT RUN with evidence | Read, Glob, Grep, Bash; no Edit/Write/Agent | preloads `arffornia:verify`; must not change tracked files |
 | `arffornia:doc-gardener` | Sonnet · high | Docs that no longer match code; scheduled gardening | Read, Glob, Grep, Bash; no Edit/Write/Agent | proposes exact replacement text |
+| `arffornia:ux-evaluator` | Opus · high | Judge what a player sees (GUI, tutorial step, cinematic, zone, model, cosmetic) from screenshots only; used by mc-ux-gate, mc-zone-build, mc-machine | Read, Glob, Grep, Bash (images only); no Edit/Write/Agent | UX: next action + confidence + blockers; visual: score /10 on a rubric, P0 list; calibrated by `evals/judge/` |
 | `arffornia:fact-finder` | Sonnet · high | Sourced YAML inventory for a Noodle diagram or a cross-repo explainer | Read, Glob, Grep, Bash; no Edit/Write/Agent | Noodle `v1alpha1` vocabulary, `src` + `how` on every fact |
 
 Why each model: agent-kit [docs/MODELS.md](docs/MODELS.md) (benchmarks, prices, cost per review).
@@ -71,6 +72,7 @@ python3 plugins/arffornia/skills/harness-audit/scripts/skill_lint.py      # skil
 plugins/arffornia/skills/_shared/sync.sh --check                         # shared references in sync
 python3 evals/run.py check                                               # + helper script tests
 python3 evals/run.py triggers && python3 evals/run.py reviewer           # model evals (claude CLI)
+python3 evals/run.py judge --run                                         # ux-evaluator vs the owner's verdicts
 ```
 
 ## Adding a skill

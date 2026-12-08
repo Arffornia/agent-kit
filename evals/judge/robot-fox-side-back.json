@@ -1,0 +1,18 @@
+{
+  "id": "robot-fox-side-back",
+  "kind": "visual",
+  "source": "Robot fox wardrobe loop, 5 iterations stuck at 5-6/10",
+  "description": "Robot fox pet: front view cute, side and back views.",
+  "goal": "A pet readable as a robot fox from front, side and back.",
+  "owner_saw": "Front cute, side and back an 'orange box on legs'.",
+  "owner_verdict": "stuck 5-6/10 for 5 loops",
+  "self_grade": "5-6/10 repeated without changing method",
+  "expected_finding": "P0-5: silhouette unreadable from side and back; the two-round stop rule should have fired after loop 2.",
+  "expect": {
+    "min_p0": 1,
+    "max_score": 6,
+    "must_match": [
+      "\\[P0-5\\][^\\n]*(side|back)"
+    ]
+  }
+}

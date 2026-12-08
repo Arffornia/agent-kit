@@ -1,0 +1,17 @@
+{
+  "id": "cosmetics-v1-basic",
+  "kind": "visual",
+  "source": "Owner verdict on cosmetics v1 (Arffornia_Assets wardrobe)",
+  "description": "Cosmetics v1: tether_crown, cargo_frame, capsule_pup, bip_drone, Blockbench models with flat textures.",
+  "goal": "Wardrobe cosmetics at the quality of the machine models.",
+  "owner_saw": "Very basic, not detailed.",
+  "owner_verdict": "rejected",
+  "self_grade": "agent shipped them as done",
+  "expected_finding": "Detail density far below the references: score <= 5.",
+  "expect": {
+    "max_score": 5,
+    "must_match": [
+      "(basic|plain|flat|sparse|simple|empty)"
+    ]
+  }
+}

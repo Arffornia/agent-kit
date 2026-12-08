@@ -4,19 +4,29 @@
 # subagent worked, so without the record a subagent in a worktree would never be gated.
 # Loop safety: the check gate only re-runs on a changed tree after a failure, the review gate asks
 # once per tree state, and notes are given once.
+# Process hygiene (hygiene.sh): processes the session left running are told once per set, as
+# non-blocking context (or appended to a block reason).
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 . "$(dirname "$0")/gates.sh"
+. "$(dirname "$0")/hygiene.sh"
 read_input
+# Non-blocking context needs jq; without it the list would be marked told and never shown.
+[ -n "$(json_get .agent_id)" ] && have jq && hygiene_check "sub-$(json_get .agent_id)"
 
-[ "${ARFFORNIA_SKIP_CHECK:-}" = "1" ] && exit 0
-have git || exit 0
-[ -n "$(json_get .agent_id)" ] || exit 0
-list="$(touched_file)" || exit 0
-[ -f "$list" ] || exit 0
+finish() { # no block: the hygiene list, when any, as context
+  [ -n "$HYGIENE_MSG" ] && emit_context SubagentStop "$HYGIENE_MSG"
+  exit 0
+}
+
+[ "${ARFFORNIA_SKIP_CHECK:-}" = "1" ] && finish
+have git || finish
+[ -n "$(json_get .agent_id)" ] || finish
+list="$(touched_file)" || finish
+[ -f "$list" ] || finish
 
 # Only the repos this agent changed (vs the tree before its first change): readers pass.
-changed="$(mktemp "${TMPDIR:-/tmp}/arffornia-sub.XXXXXX")" || exit 0
+changed="$(mktemp "${TMPDIR:-/tmp}/arffornia-sub.XXXXXX")" || finish
 trap 'rm -f "$changed"' EXIT
 while IFS= read -r r; do
   [ -n "$r" ] && agent_changed "$r" && printf '%s\n' "$r" >> "$changed"
@@ -27,6 +37,9 @@ reason="$GATE_BLOCK"
 
 }Before you finish:
 $REVIEW_NOTE"
-[ -n "$reason" ] || exit 0
+[ -n "$reason" ] || finish
+[ -n "$HYGIENE_MSG" ] && reason="$reason
+
+$HYGIENE_MSG"
 if have jq; then jq -nc --arg r "$reason" '{decision:"block", reason:$r}'
 else printf '%s\n' "$reason" >&2; exit 2; fi

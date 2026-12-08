@@ -25,7 +25,33 @@ repo each edit or command touches; subagents are gated at SubagentStop for the r
 Latest handoff: $handoff (read it first)."
   [ -f "$d/CLAUDE.md" ] && card="$card
 Workspace rules: $d/CLAUDE.md"
+  card="$card$(due_upkeep "$d")"
   emit_context SessionStart "$card"
+}
+
+# due_upkeep <root>: one "due:" line per local automation whose last success is too old or
+# missing (automations/run-local.sh touches <state>/<agent>.last-ok). Files only, no network.
+due_upkeep() {
+  local d="$1" state kit c line agent days f age out=""
+  state="${ARFFORNIA_AUTOMATION_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/arffornia-automations}"
+  kit=""
+  for c in "$d/agent-kit" "$d"/*; do
+    [ -f "$c/automations/run-local.sh" ] && { kit="$c"; break; }
+  done
+  [ -n "$kit" ] || kit="<agent-kit checkout>"
+  for line in weekly-brief:7 harness-feedback:30 review-feedback:30; do
+    agent="${line%%:*}"; days="${line#*:}"; f="$state/$agent.last-ok"
+    if [ -f "$f" ]; then
+      age=$(( $(file_age_s "$f") / 86400 ))
+      [ "$age" -ge "$days" ] || continue
+      age="last ok $age days ago"
+    else
+      age="never run"
+    fi
+    out="$out
+due: $agent ($age, every $days days): run $kit/automations/run-local.sh $agent $kit in background"
+  done
+  printf '%s' "$out"
 }
 
 if ! root="$(repo_root)"; then

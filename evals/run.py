@@ -7,6 +7,14 @@ Usage (from the agent-kit root):
   python3 evals/run.py reviewer [--only app-debug-true] [--model <id>]
   python3 evals/run.py all
   python3 evals/run.py check                         # offline: case files, shared refs, helper script tests
+  python3 evals/run.py judge [--run] [--only gui-text-high] [--model opus]
+
+Judge: evals/judge/*.json are calibration cases for the arffornia:ux-evaluator subagent, built
+from the owner's verdicts. Without --run it only validates them (and says which have local
+images). With --run, each case whose images exist locally (repo-relative paths, resolved under
+$ARFFORNIA_WORKSPACE, default the folder holding this kit) is judged: the images are copied
+into an empty temp dir, the evaluator runs there via `claude -p --agent`, and its Score / P0
+lines are checked against `expect`.
 
 Triggers: each query runs in an empty temp git repo with only the plugin loaded
 (`--plugin-dir plugins/arffornia`), tools limited to Skill/Read/Glob/Grep in `dontAsk` mode, so
@@ -35,6 +43,10 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLUGIN = os.path.join(ROOT, "plugins", "arffornia")
 EVALS = os.path.join(ROOT, "evals")
+WORKSPACE = os.environ.get("ARFFORNIA_WORKSPACE") or os.path.dirname(ROOT)
+SCORE = re.compile(r"Score:\s*(\d+(?:\.\d+)?)\s*/\s*10", re.I)
+P0 = re.compile(r"P0:\s*(\d+)", re.I)
+JUDGE_KEYS = ("id", "kind", "source", "description", "goal", "owner_saw", "owner_verdict", "expected_finding", "expect")
 FINDINGS = re.compile(r"Findings:\s*(\d+)\s*\(\s*blocking\s*(\d+)\s*,\s*major\s*(\d+)", re.I)
 
 
@@ -213,6 +225,139 @@ def cmd_reviewer(a) -> int:
     return 1 if fails else 0
 
 
+def load_judge() -> list[dict]:
+    d = os.path.join(EVALS, "judge")
+    out = []
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if f.endswith(".json"):
+            with open(os.path.join(d, f), encoding="utf-8") as fh:
+                c = json.load(fh)
+            c["_file"] = f
+            out.append(c)
+    return out
+
+
+def judge_images(c: dict) -> list[str]:
+    """Absolute paths of the case images (and references) found locally; [] when any is missing."""
+    paths = []
+    for img in c.get("images", []) + c.get("references", []):
+        repo = os.path.join(WORKSPACE, img["repo"])
+        p = os.path.join(repo, img["path"])
+        if not os.path.exists(os.path.join(repo, ".git")) or not os.path.isfile(p):
+            return []
+        paths.append(p)
+    return paths
+
+
+def evaluator_templates() -> str:
+    """The fixed output templates of the evaluator (its fenced blocks): a must_match that hits
+    them would pass whatever the evaluator concludes."""
+    with open(os.path.join(PLUGIN, "agents", "ux-evaluator.md"), encoding="utf-8") as f:
+        return "\n".join(re.findall(r"```\n(.*?)```", f.read(), re.S))
+
+
+def validate_judge() -> int:
+    bad, ids = 0, set()
+    templates = evaluator_templates()
+    for c in load_judge():
+        name = c.get("id", c["_file"])
+        for k in JUDGE_KEYS:
+            if k not in c:
+                print(f"judge case {name}: missing '{k}'"); bad += 1
+        if c.get("id") and c["_file"] != f"{c['id']}.json":
+            print(f"judge case {name}: file name must be <id>.json"); bad += 1
+        if c.get("id") in ids:
+            print(f"duplicate judge id {name}"); bad += 1
+        ids.add(c.get("id"))
+        if c.get("kind") not in ("ux", "visual"):
+            print(f"judge case {name}: kind must be ux or visual"); bad += 1
+        exp = c.get("expect", {})
+        if not set(exp) <= {"min_p0", "max_score", "min_score", "must_match"} or not exp:
+            print(f"judge case {name}: expect keys are min_p0, max_score, min_score, must_match"); bad += 1
+        for rx in exp.get("must_match", []):
+            try:
+                if re.search(rx, templates, re.I):
+                    print(f"judge case {name}: /{rx}/ matches the evaluator's output template, so it proves nothing"); bad += 1
+            except re.error as e:
+                print(f"judge case {name}: bad regex {rx}: {e}"); bad += 1
+        for img in c.get("images", []) + c.get("references", []):
+            if (not isinstance(img, dict) or set(img) != {"repo", "path"}
+                    or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", str(img["repo"]))
+                    or str(img["path"]).startswith("/") or ".." in str(img["path"]).split("/")):
+                print(f"judge case {name}: image entries are {{repo: <repo folder name>, path: <repo-relative path>}}"); bad += 1
+    return bad
+
+
+def run_judge(c: dict, imgs: list[str], model: str | None, outdir: str, timeout: int) -> tuple[bool, str]:
+    with tempfile.TemporaryDirectory(prefix="ak-judge-") as tmp:
+        shots, refs = os.path.join(tmp, "shots"), os.path.join(tmp, "references")
+        os.makedirs(shots); os.makedirs(refs)
+        n_img = len(c.get("images", []))
+        for i, p in enumerate(imgs):
+            shutil.copy(p, os.path.join(shots if i < n_img else refs, f"{i:02d}-{os.path.basename(p)}"))
+        prompt = (f"Mode: {c['kind']}. Screenshots: ./shots/. References: ./references/ "
+                  f"({'none' if len(imgs) == n_img else 'see folder'}).\nGoal: {c['goal']}\n"
+                  f"What it is: {c['description']}\nAnswer in your output contract.")
+        cmd = ["claude", "-p", prompt, "--plugin-dir", PLUGIN, "--agent", "arffornia:ux-evaluator",
+               "--output-format", "json", "--permission-mode", "dontAsk", "--allowedTools", "Read", "Glob", "Bash"]
+        # Plain Bash: the evaluator crops and zooms with ImageMagick into $TMPDIR; the temp dir holds
+        # only copies of the images, so there is nothing to change.
+        if model:
+            cmd += ["--model", model]
+        try:
+            r = subprocess.run(cmd, cwd=tmp, capture_output=True, text=True, timeout=timeout, env=claude_env())
+        except subprocess.TimeoutExpired:
+            return False, "timeout"
+    try:
+        text = json.loads(r.stdout).get("result", "")
+    except json.JSONDecodeError:
+        text = r.stdout + r.stderr
+    with open(os.path.join(outdir, f"{c['id']}.md"), "w", encoding="utf-8") as f:
+        f.write(text)
+    exp, why = c["expect"], []
+    sm, pm = SCORE.search(text), P0.search(text)
+    score = float(sm.group(1)) if sm else None
+    p0 = int(pm.group(1)) if pm else None
+    if ("max_score" in exp or "min_score" in exp) and score is None:
+        why.append("no 'Score: n/10' line")
+    if score is not None and "max_score" in exp and score > exp["max_score"]:
+        why.append(f"score {score} > {exp['max_score']}")
+    if score is not None and "min_score" in exp and score < exp["min_score"]:
+        why.append(f"score {score} < {exp['min_score']}")
+    if "min_p0" in exp and (p0 is None or p0 < exp["min_p0"]):
+        why.append(f"P0 {p0} < {exp['min_p0']}")
+    for rx in exp.get("must_match", []):
+        if not re.search(rx, text, re.I):
+            why.append(f"missing /{rx}/")
+    return not why, "; ".join(why) or f"score={score} p0={p0}"
+
+
+def cmd_judge(a) -> int:
+    bad = validate_judge()
+    if bad:
+        print(f"judge: {bad} problem(s) in evals/judge/")
+        return 1
+    cases = [c for c in load_judge() if not a.only or c["id"] in a.only.split(",")]
+    with_imgs = [(c, judge_images(c)) for c in cases]
+    print(f"judge: {len(cases)} case(s), 0 problem(s); "
+          f"{sum(1 for _, i in with_imgs if i)} with local images (workspace {WORKSPACE})")
+    if not a.run:
+        return 0
+    need_claude()
+    outdir = os.path.join(EVALS, ".results", "judge-" + time.strftime("%Y%m%d-%H%M%S"))
+    os.makedirs(outdir, exist_ok=True)
+    fails = 0
+    for c, imgs in with_imgs:
+        if not imgs:
+            print(f"SKIP  {c['id']:<34} no local images (described case: calibrate by hand)")
+            continue
+        ok, why = run_judge(c, imgs, a.model or "opus", outdir, a.timeout * 5)
+        fails += not ok
+        print(f"{'PASS' if ok else 'FAIL'}  {c['id']:<34} {why}")
+    print(f"judge outputs in {outdir}")
+    return 1 if fails else 0
+
+
 def cmd_check(_a) -> int:
     bad = 0
     names = {d for d in os.listdir(os.path.join(PLUGIN, "skills")) if os.path.isfile(os.path.join(PLUGIN, "skills", d, "SKILL.md"))}
@@ -238,6 +383,7 @@ def cmd_check(_a) -> int:
                 re.compile(rx)
             except re.error as e:
                 print(f"reviewer case {c['id']}: bad regex {rx}: {e}"); bad += 1
+    bad += validate_judge()
     sync = os.path.join(PLUGIN, "skills", "_shared", "sync.sh")
     if os.path.isfile(sync) and subprocess.run([sync, "--check"]).returncode != 0:
         bad += 1
@@ -250,7 +396,7 @@ def cmd_check(_a) -> int:
     missing = sorted(names - covered)
     if missing:
         print(f"skills without a trigger case: {', '.join(missing)}")
-    print(f"check: {'ok' if not bad else f'{bad} problem(s)'} · {len(ids)} trigger cases, {len(load_reviewer())} reviewer cases")
+    print(f"check: {'ok' if not bad else f'{bad} problem(s)'} · {len(ids)} trigger cases, {len(load_reviewer())} reviewer cases, {len(load_judge())} judge cases")
     return 1 if bad else 0
 
 
@@ -264,7 +410,8 @@ def cmd_list(_a) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["list", "check", "triggers", "reviewer", "all"])
+    ap.add_argument("what", choices=["list", "check", "triggers", "reviewer", "judge", "all"])
+    ap.add_argument("--run", action="store_true", help="judge: run the evaluator on cases with local images")
     ap.add_argument("--only")
     ap.add_argument("--runs", type=int, default=1)
     ap.add_argument("--model")
@@ -279,6 +426,8 @@ def main() -> int:
         return cmd_triggers(a)
     if a.what == "reviewer":
         return cmd_reviewer(a)
+    if a.what == "judge":
+        return cmd_judge(a)
     rc = cmd_check(a) or 0
     return max(rc, cmd_triggers(a), cmd_reviewer(a))
 

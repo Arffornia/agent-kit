@@ -1,0 +1,18 @@
+{
+  "id": "tutorial-build-smelter",
+  "kind": "ux",
+  "source": "Owner in-game test 2026-12-08, tutorial new_player",
+  "description": "Tutorial step build_smelter: text 'utilise la clé' (clé = the wrench tool) and no marker towards the smelter site.",
+  "goal": "The player places the smelter with the wrench at the marked spot.",
+  "owner_saw": "'utilise la clé' read as nonsense (which key?), and nothing pointed to where the smelter is.",
+  "owner_verdict": "lost: jargon and no target",
+  "self_grade": "player-path playthrough passed",
+  "expected_finding": "P0-4: a word the player cannot map to an object (clé), and the target is not shown or pointed at.",
+  "expect": {
+    "min_p0": 1,
+    "must_match": [
+      "\\[P0-4\\]",
+      "(\\bcl[eé]\\b|wrench)"
+    ]
+  }
+}

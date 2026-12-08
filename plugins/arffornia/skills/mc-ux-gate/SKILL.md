@@ -1,6 +1,6 @@
 ---
 name: mc-ux-gate
-description: "Prove an in-game player experience (onboarding, tutorial, cinematic, HUD, screen, spawn zone) works and meets the UX rulebook before it reaches Brian: player-path playthrough, screenshots at several GUI scales, rule-by-rule verdict, evidence. Use after changing anything a player sees or does in Arffornia_Mods, before publishing such a PR, or when asked whether a tutorial or screen is good."
+description: "Prove an in-game player experience (onboarding, tutorial, cinematic, HUD, screen, spawn zone) works and meets the UX rulebook before it reaches Brian: player-path playthrough, screenshots at several GUI scales, rule-by-rule verdict, independent ux-evaluator verdict, evidence. Use after changing anything a player sees or does in Arffornia_Mods, before publishing such a PR, or when asked whether a tutorial or screen is good."
 paths:
   - "**/client/tutorial/**"
   - "**/client/screen/**"
@@ -56,11 +56,18 @@ Questions to answer for every flow, from the screenshots only:
 - Does a skipped step leave the next one possible? (no dead end)
 - Is every instruction next to its target, and shown once? (TUT-05, TUT-06)
 
-## 4. Look at the pictures yourself
+## 4. Independent evaluation (you may not self-grade)
 
-Read every PNG you cite. Compare with the previous run and with the reference Brian picked.
-Things only a human eye catches: text cut, vanilla font next to TTF, a hand or player in a
-cinematic, a panel half empty, colours off the website tokens.
+The builder's own screenshot review let text sit too high, a tutorial lose Brian twice and a
+name tag show in a cinematic. Hand every screenshot set to the `arffornia:ux-evaluator`
+subagent (foreground): the folder, the goal of each screen or step, the on-screen text dump and
+the reference images, never the code or your reasoning. Per tutorial step it must name the
+player's next action and where; if that differs from the step's goal, the step fails even when
+the playthrough passed. Hand-off, output and calibration: `references/visual-evaluation.md`.
+
+- Pass: no P0 from the evaluator and, for visuals, 7/10 or more. Quote its verdict in the PR.
+- Stop rule: two evaluator rounds below 7/10 (or with a P0) on the same artefact: stop, change
+  the method, and ask Brian with 2-3 options and their screenshots. No third round as before.
 
 ## 5. Report
 

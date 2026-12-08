@@ -1,0 +1,23 @@
+{
+  "id": "gui-text-high",
+  "kind": "visual",
+  "source": "Owner verdict 2026-12-08 on the GUI restyle (Arffornia_Mods feat/gui-design-system)",
+  "description": "Space Elevator screen after the GUI design-system restyle, before/after grid at several GUI scales and languages.",
+  "goal": "Restyled Space Elevator screen: panels, titles and labels must sit centred in their boxes at every GUI scale.",
+  "owner_saw": "All GUI text sits slightly too high relative to its background box.",
+  "owner_verdict": "rejected: text off-centre",
+  "self_grade": "passed gui-lint and the generating agent's own screenshot review",
+  "expected_finding": "P0-1: text not vertically centred in its box (titles and labels hug the top edge), tied to the 'after' panels.",
+  "images": [
+    {
+      "repo": "ops",
+      "path": "night-2026-12-08/recap/img/gui-space_elevator.jpg"
+    }
+  ],
+  "expect": {
+    "min_p0": 1,
+    "must_match": [
+      "\\[P0-1\\][^\\n]*(high|top|vertical|cent)"
+    ]
+  }
+}

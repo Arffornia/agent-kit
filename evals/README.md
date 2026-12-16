@@ -87,3 +87,14 @@ no notes) and runs `claude -p --agent arffornia:ux-evaluator` there.
   verifier per candidate take longer); they pass with a longer budget, now the default (x25).
 - Model ablation still to run: `--runs 3` on the reviewer suite with the verifier on Opus vs
   Sonnet, kept only if pass^3 does not drop (agent-kit docs/MODELS.md).
+
+## Judge pairs: does the pairwise judge pick what the owner picked?
+
+`judge-pairs/owner-verdicts.json`: Brian's picks between two images (`winner`, `loser` as
+`{repo, path}`, `kind` asset or ui, `goal`, `criteria`, the decisions-log quote as `source`,
+`strength` explicit or implicit). Used by the `visual-tournament` skill:
+`tournament.py schedule DIR --calibration evals/judge-pairs/owner-verdicts.json`, then `judge`
+and `agreement` (trusted at 80% or more over at least 10 pairs). The images are picker outputs
+(git-ignored) and mockups (untracked, never `git clean` them) in Arffornia_Assets, so the run works
+only on a machine that has them;
+`check` validates the file without them.

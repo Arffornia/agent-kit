@@ -89,3 +89,20 @@ A missing angle (no side or back view) scores that line 0 and says which shots t
 references given: say "no references", score palette and detail against Minecraft modded
 quality (Create, Oritech, Immersive Engineering) and lower confidence. Never give 7 or more to
 something you would not show Brian as finished.
+
+## Pair: output
+
+When the prompt says `Mode: pair` (a `visual-tournament` judge call), compare image A with
+image B; there is no /10 score. Open both, plus the reference if one is named, and judge each
+listed criterion on its own. The file names and the order are random: never prefer an image for
+coming first. If the two look alike on a criterion, say tie; if you cannot see it, unknown. A single view is normal for a concept: judge
+what is visible, never penalise a missing angle in this mode.
+
+```
+Mode: pair
+Criteria:
+- <criterion>: A | B | tie | unknown - <visible evidence, one line>
+Winner: <A, B or tie>
+```
+
+The last line is parsed by a script: exactly `Winner: A`, `Winner: B` or `Winner: tie`.

@@ -238,5 +238,23 @@
   "skill": "learning-card",
   "should_trigger": false,
   "query": "Explain how the launcher downloads mods from Provisioning."
+ },
+ {
+  "id": "vt-1",
+  "skill": "visual-tournament",
+  "should_trigger": true,
+  "query": "I have 5 concept images for the Alloy Kiln, pick the best two to show Brian without just eyeballing them"
+ },
+ {
+  "id": "vt-2",
+  "skill": "visual-tournament",
+  "should_trigger": true,
+  "query": "Does the judge actually agree with Brian's past picks? Measure it on his verdicts"
+ },
+ {
+  "id": "vt-n1",
+  "skill": "visual-tournament",
+  "should_trigger": false,
+  "query": "Convert concepts/assembler/A1.png to a 512px JPEG"
  }
 ]

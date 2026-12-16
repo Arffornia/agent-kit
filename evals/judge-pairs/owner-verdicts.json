@@ -1,0 +1,205 @@
+{
+ "about": "Owner (Brian) verdicts between two images, for calibrating the visual-tournament judge. Each entry: the owner preferred `winner` over `loser`. Images are {repo, path} under the Arffornia workspace; these are picker outputs (git-ignored) and mockups (untracked) in Arffornia_Assets that exist on the owner's machine only: never `git clean` them. Add every new owner pick here, with the decisions-log quote as `source`.",
+ "verdicts": [
+  {
+   "id": "elevator-r8-A3-over-A1",
+   "date": "2026-12-08",
+   "subject": "Space Elevator look, concept round r8",
+   "source": "docs/docs/decisions/log.md (Space Elevator): 'Look picked: r8 A3 (white and graphite lattice mast, purple rings, 3-leg tripod, purple injection bay)'",
+   "strength": "implicit: the owner picked A3 out of the r8 options; the A options share the lattice-pylon shape and differ in colour and finish, so this is a taste pick",
+   "goal": "Space Elevator for stage 1 of a futuristic, Satisfactory-like Minecraft tech mod: a very tall pylon on a 3-leg base, items injected at the base and launched up, visible from far.",
+   "criteria": [
+    "The most attractive, distinctive colour scheme and finish for a flagship futuristic machine, readable from far"
+   ],
+   "winner": {
+    "repo": "Arffornia_Assets",
+    "path": "out/picker/img/r8-elevator/A3.jpg"
+   },
+   "loser": {
+    "repo": "Arffornia_Assets",
+    "path": "out/picker/img/r8-elevator/A1.jpg"
+   },
+   "kind": "asset"
+  },
+  {
+   "id": "elevator-r8-A3-over-A2",
+   "date": "2026-12-08",
+   "subject": "Space Elevator look, concept round r8",
+   "source": "docs/docs/decisions/log.md (Space Elevator): 'Look picked: r8 A3 (white and graphite lattice mast, purple rings, 3-leg tripod, purple injection bay)'",
+   "strength": "implicit: the owner picked A3 out of the r8 options; the A options share the lattice-pylon shape and differ in colour and finish, so this is a taste pick",
+   "goal": "Space Elevator for stage 1 of a futuristic, Satisfactory-like Minecraft tech mod: a very tall pylon on a 3-leg base, items injected at the base and launched up, visible from far.",
+   "criteria": [
+    "The most attractive, distinctive colour scheme and finish for a flagship futuristic machine, readable from far"
+   ],
+   "winner": {
+    "repo": "Arffornia_Assets",
+    "path": "out/picker/img/r8-elevator/A3.jpg"
+   },
+   "loser": {
+    "repo": "Arffornia_Assets",
+    "path": "out/picker/img/r8-elevator/A2.jpg"
+   },
+   "kind": "asset"
+  },
+  {
+   "id": "elevator-r8-A3-over-A4",
+   "date": "2026-12-08",
+   "subject": "Space Elevator look, concept round r8",
+   "source": "docs/docs/decisions/log.md (Space Elevator): 'Look picked: r8 A3 (white and graphite lattice mast, purple rings, 3-leg tripod, purple injection bay)'",
+   "strength": "implicit: the owner picked A3 out of the r8 options; the A options share the lattice-pylon shape and differ in colour and finish, so this is a taste pick",
+   "goal": "Space Elevator for stage 1 of a futuristic, Satisfactory-like Minecraft tech mod: a very tall pylon on a 3-leg base, items injected at the base and launched up, visible from far.",
+   "criteria": [
+    "The most attractive, distinctive colour scheme and finish for a flagship futuristic machine, readable from far"
+   ],
+   "winner": {
+    "repo": "Arffornia_Assets",
+    "path": "out/picker/img/r8-elevator/A3.jpg"
+   },
+   "loser": {
+    "repo": "Arffornia_Assets",
+    "path": "out/picker/img/r8-elevator/A4.jpg"
+   },
+   "kind": "asset"
+  },
+  {
+   "id": "elevator-r8-A3-over-A5",
+   "date": "2026-12-08",
+   "subject": "Space Elevator look, concept round r8",
+   "source": "docs/docs/decisions/log.md (Space Elevator): 'Look picked: r8 A3 (white and graphite lattice mast, purple rings, 3-leg tripod, purple injection bay)'",
+   "strength": "implicit: the owner picked A3 out of the r8 options; the A options share the lattice-pylon shape and differ in colour and finish, so this is a taste pick",
+   "goal": "Space Elevator for stage 1 of a futuristic, Satisfactory-like Minecraft tech mod: a very tall pylon on a 3-leg base, items injected at the base and launched up, visible from far.",
+   "criteria": [
+    "The most attractive, distinctive colour scheme and finish for a flagship futuristic machine, readable from far"
+   ],
+   "winner": {
+    "repo": "Arffornia_Assets",
+    "path": "out/picker/img/r8-elevator/A3.jpg"
+   },
+   "loser": {
+    "repo": "Arffornia_Assets",
+    "path": "out/picker/img/r8-elevator/A5.jpg"
+   },
+   "kind": "asset"
+  },
+  {
+   "id": "elevator-r8-A3-over-r6-A1",
+   "date": "2026-12-08",
+   "subject": "Space Elevator look, r8 against the rejected r6 stone and metal look",
+   "source": "docs/docs/decisions/log.md (Space Elevator): 'Supersedes 2026-12-08 stone and metal look (r6 rejected)'",
+   "strength": "explicit: the whole r6 look (stone keep and iron lattice mast) was rejected",
+   "goal": "Space Elevator for stage 1 of a futuristic, Satisfactory-like Minecraft tech mod: a very tall pylon on a 3-leg base, items injected at the base and launched up, visible from far.",
+   "criteria": [
+    "Looks like a futuristic tech machine that fits the art direction, not a medieval or stone building"
+   ],
+   "winner": {
+    "repo": "Arffornia_Assets",
+    "path": "out/picker/img/r8-elevator/A3.jpg"
+   },
+   "loser": {
+    "repo": "Arffornia_Assets",
+    "path": "out/picker/img/r6-elevator/A1.jpg"
+   },
+   "kind": "asset"
+  },
+  {
+   "id": "elevator-r8-A3-over-r6-B1",
+   "date": "2026-12-08",
+   "subject": "Space Elevator look, r8 against the rejected r6 stone and metal look",
+   "source": "docs/docs/decisions/log.md (Space Elevator): 'Supersedes 2026-12-08 stone and metal look (r6 rejected)'",
+   "strength": "explicit: the whole r6 look (stone and iron tower) was rejected",
+   "goal": "Space Elevator for stage 1 of a futuristic, Satisfactory-like Minecraft tech mod: a very tall pylon on a 3-leg base, items injected at the base and launched up, visible from far.",
+   "criteria": [
+    "Looks like a futuristic tech machine that fits the art direction, not a medieval or stone building"
+   ],
+   "winner": {
+    "repo": "Arffornia_Assets",
+    "path": "out/picker/img/r8-elevator/A3.jpg"
+   },
+   "loser": {
+    "repo": "Arffornia_Assets",
+    "path": "out/picker/img/r6-elevator/B1.jpg"
+   },
+   "kind": "asset"
+  },
+  {
+   "id": "ingame-welcome-A-over-B",
+   "date": "2026-12-15",
+   "subject": "In-game welcome screen mockup (French), direction A against B",
+   "source": "docs/docs/decisions/log.md (UI): 'In-game UI: welcome direction A. No full-caps small labels, no glow or lighting effects on in-game UI panels'",
+   "strength": "explicit pick between the two mockups",
+   "goal": "The first screen a new player sees on joining: choose how to start (tutorial, rules, friends, skip). Must be clear, readable at GUI scale and in the game's art direction.",
+   "criteria": [
+    "A first-time player sees at once what to click to start"
+   ],
+   "winner": {
+    "repo": "Arffornia_Assets",
+    "path": "ingame-ui-mockup/screens/after/welcome-a-1080.png"
+   },
+   "loser": {
+    "repo": "Arffornia_Assets",
+    "path": "ingame-ui-mockup/screens/after/welcome-b-1080.png"
+   },
+   "kind": "ui"
+  },
+  {
+   "id": "launcher-caption-D-over-A",
+   "date": "2026-12-06",
+   "subject": "Launcher home: caption of the background screenshot, option D against A",
+   "source": "docs/docs/decisions/log.md (Launcher): 'Launcher background captions: option D (museum plaque per background)'",
+   "strength": "explicit pick out of options A to D",
+   "goal": "Game launcher home screen. The animated background shows player builds; a caption says what the build is and who made it without hiding the title, Play button or news.",
+   "criteria": [
+    "The caption is easy to find and read, and does not compete with the title and the Play button"
+   ],
+   "winner": {
+    "repo": "Arffornia_Assets",
+    "path": "launcher-rework-shots/lot5-captions/option-D-1100x720-dark.png"
+   },
+   "loser": {
+    "repo": "Arffornia_Assets",
+    "path": "launcher-rework-shots/lot5-captions/option-A-1100x720-dark.png"
+   },
+   "kind": "ui"
+  },
+  {
+   "id": "launcher-caption-D-over-B",
+   "date": "2026-12-06",
+   "subject": "Launcher home: caption of the background screenshot, option D against B",
+   "source": "docs/docs/decisions/log.md (Launcher): 'Launcher background captions: option D (museum plaque per background)'",
+   "strength": "explicit pick out of options A to D",
+   "goal": "Game launcher home screen. The animated background shows player builds; a caption says what the build is and who made it without hiding the title, Play button or news.",
+   "criteria": [
+    "The caption is easy to find and read, and does not compete with the title and the Play button"
+   ],
+   "winner": {
+    "repo": "Arffornia_Assets",
+    "path": "launcher-rework-shots/lot5-captions/option-D-1100x720-dark.png"
+   },
+   "loser": {
+    "repo": "Arffornia_Assets",
+    "path": "launcher-rework-shots/lot5-captions/option-B-1100x720-dark.png"
+   },
+   "kind": "ui"
+  },
+  {
+   "id": "launcher-caption-D-over-C",
+   "date": "2026-12-06",
+   "subject": "Launcher home: caption of the background screenshot, option D against C",
+   "source": "docs/docs/decisions/log.md (Launcher): 'Launcher background captions: option D (museum plaque per background)'",
+   "strength": "explicit pick out of options A to D",
+   "goal": "Game launcher home screen. The animated background shows player builds; a caption says what the build is and who made it without hiding the title, Play button or news.",
+   "criteria": [
+    "The caption is easy to find and read, and does not compete with the title and the Play button"
+   ],
+   "winner": {
+    "repo": "Arffornia_Assets",
+    "path": "launcher-rework-shots/lot5-captions/option-D-1100x720-dark.png"
+   },
+   "loser": {
+    "repo": "Arffornia_Assets",
+    "path": "launcher-rework-shots/lot5-captions/option-C-1100x720-dark.png"
+   },
+   "kind": "ui"
+  }
+ ]
+}

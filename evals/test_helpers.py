@@ -254,6 +254,163 @@ class Prio(Tmp):
         self.assertAlmostEqual(one["score"], (5 * 4 / 1 + 1.5) * 0.2, places=2)
 
 
+def load_tournament():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("tournament", os.path.join(SK, "visual-tournament", "scripts", "tournament.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class VisualTournament(Tmp):
+    PNG = bytes.fromhex("89504e470d0a1a0a")
+
+    def make_images(self, names):
+        specs = []
+        for n in names:
+            p = os.path.join(self.d, "src", f"{n}.png")
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.write(self.PNG + n.encode())
+            specs.append(f"{n}={p}")
+        return specs
+
+    def schedule(self, names, *extra):
+        out = os.path.join(self.d, "round")
+        r = run("visual-tournament/scripts/tournament.py", "schedule", out, *self.make_images(names), "--seed", "7", *extra)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(out, "key.json")) as f:
+            return out, json.load(f)
+
+    def test_schedule_covers_every_pair_in_both_orders(self):
+        _, key = self.schedule(["c1", "c2", "c3", "c4"])
+
+        orders = sorted((j["A"], j["B"]) for j in key["jobs"].values())
+
+        expected = sorted((x, y) for x in ["c1", "c2", "c3", "c4"] for y in ["c1", "c2", "c3", "c4"] if x != y)
+        self.assertEqual(orders, expected)
+
+    def test_jobs_hide_candidate_ids_and_never_reuse_file_names(self):
+        out, key = self.schedule(["dragon-v1", "dragon-v2", "dragon-v3"], "--reference", os.path.join(self.d, "src", "dragon-v1.png"))
+
+        seen, leaks = set(), []
+        for job in key["jobs"]:
+            d = os.path.join(out, "jobs", job)
+            for fn in os.listdir(d):
+                if "dragon" in fn:
+                    leaks.append(fn)
+                if fn != "prompt.md":
+                    self.assertNotIn(fn, seen)
+                    seen.add(fn)
+            with open(os.path.join(d, "prompt.md")) as f:
+                if "dragon" in f.read():
+                    leaks.append(job + "/prompt.md")
+
+        self.assertEqual(leaks, [])
+        self.assertEqual(len(seen), 3 * len(key["jobs"]))
+
+    def test_same_seed_gives_same_schedule(self):
+        _, k1 = self.schedule(["a", "b", "c"])
+        shutil.rmtree(os.path.join(self.d, "round"))
+
+        _, k2 = self.schedule(["a", "b", "c"])
+
+        self.assertEqual(k1["jobs"], k2["jobs"])
+
+    def test_bradley_terry_matches_closed_form_on_two_candidates(self):
+        t = load_tournament()
+        games = [("x", "y", 1.0)] * 3 + [("x", "y", 0.0)]
+
+        s = t.bradley_terry(games, ["x", "y"], prior=0)
+
+        self.assertAlmostEqual(s["x"] / s["y"], 3.0, places=4)
+
+    def test_rank_orders_a_transitive_toy_case(self):
+        t = load_tournament()
+        strength = {"a": 3, "b": 2, "c": 1}
+        jobs, verdicts = {}, {}
+        for i, (x, y) in enumerate([("a", "b"), ("b", "a"), ("a", "c"), ("c", "a"), ("b", "c"), ("c", "b")]):
+            jobs[f"j{i}"] = {"pair": "|".join(sorted((x, y))), "A": x, "B": y}
+            verdicts[f"j{i}"] = "A" if strength[x] > strength[y] else "B"
+        key = {"mode": "tournament", "candidates": {c: "" for c in strength}, "jobs": jobs}
+
+        r = t.rank(key, verdicts, top=1, boots=200)
+
+        self.assertEqual([row["candidate"] for row in r["ranking"]], ["a", "b", "c"])
+        self.assertFalse(r["bias"]["position_biased"])
+
+    def test_bias_detects_a_judge_that_always_picks_the_first_image(self):
+        out, key = self.schedule(["p", "q", "r"])
+        with open(os.path.join(out, "verdicts-x.json"), "w") as f:
+            json.dump({j: "A" for j in key["jobs"]}, f)
+
+        r = run("visual-tournament/scripts/tournament.py", "rank", out, "--json", "--verdicts", "verdicts-x.json")
+
+        bias = json.loads(r.stdout)["bias"]
+        self.assertEqual((len(bias["flipped"]), bias["position_biased"], bias["first_pick_rate"]), (3, True, 1.0))
+
+    def test_agreement_marks_judge_not_trusted_below_threshold(self):
+        t = load_tournament()
+        jobs, verdicts = {}, {}
+        for n in range(10):
+            jobs[f"{n}a"] = {"pair": f"v{n}", "A": "owner_pick", "B": "other"}
+            jobs[f"{n}b"] = {"pair": f"v{n}", "A": "other", "B": "owner_pick"}
+            good = n < 7
+            verdicts[f"{n}a"], verdicts[f"{n}b"] = ("A", "B") if good else ("B", "A")
+        key = {"mode": "calibration", "jobs": jobs}
+
+        r = t.agreement(key, verdicts, threshold=0.8, min_pairs=10)
+
+        self.assertEqual((r["agree"], r["pairs"], r["trust"]), (7, 10, "not trusted: agreement 70% < 80%"))
+
+    def test_agreement_counts_a_flip_as_a_miss(self):
+        t = load_tournament()
+        key = {"mode": "calibration", "jobs": {"1": {"pair": "v", "A": "owner_pick", "B": "other"},
+                                               "2": {"pair": "v", "A": "other", "B": "owner_pick"}}}
+
+        r = t.agreement(key, {"1": "A", "2": "A"}, min_pairs=1)
+
+        self.assertEqual((r["agree"], r["rows"][0]["judge"], len(r["bias"]["flipped"])), (0, "flip", 1))
+
+    def test_parse_winner_takes_the_last_winner_line(self):
+        t = load_tournament()
+
+        texts = ("- silhouette: A\nWinner: B", "**Winner:** tie", "no verdict", "Winner: A\nWinner: B",
+                 "## Winner: A", "Overall winner: Image B", "Winner: A | B | tie", "Winner \u2013 A", "Winner: tie | close call")
+
+        got = [t.parse_winner(s) for s in texts]
+
+        self.assertEqual(got, ["B", "tie", "unknown", "B", "A", "B", "unknown", "A", "tie"])
+
+    def test_calibration_schedule_judges_each_owner_verdict_in_both_orders(self):
+        self.make_images(["win1", "lose1", "win2", "lose2"])
+        cal = {"verdicts": [{"id": f"v{n}", "date": "2026-12-16", "subject": "s", "source": "log",
+                             "winner": {"repo": "src", "path": f"win{n}.png"}, "loser": {"repo": "src", "path": f"lose{n}.png"}}
+                            for n in (1, 2)]}
+        cp = os.path.join(self.d, "agent-kit", "evals", "judge-pairs", "cal.json")
+        os.makedirs(os.path.dirname(cp))
+        with open(cp, "w") as f:
+            json.dump(cal, f)
+        out = os.path.join(self.d, "cal-round")
+        env = {k: v for k, v in os.environ.items() if k != "ARFFORNIA_WORKSPACE"}
+
+        r = subprocess.run([sys.executable, os.path.join(SK, "visual-tournament", "scripts", "tournament.py"), "schedule", out,
+                            "--calibration", cp, "--seed", "1"], capture_output=True, text=True, env=env)
+
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(out, "key.json")) as f:
+            jobs = json.load(f)["jobs"].values()
+        self.assertEqual(sorted((j["pair"], j["A"]) for j in jobs),
+                         [("v1", "other"), ("v1", "owner_pick"), ("v2", "other"), ("v2", "owner_pick")])
+
+    def test_owner_calibration_set_is_valid(self):
+        p = os.path.join(ROOT, "evals", "judge-pairs", "owner-verdicts.json")
+
+        r = run("visual-tournament/scripts/tournament.py", "validate", p, "--workspace", self.d)
+
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+
 class SharedRefs(unittest.TestCase):
     def test_in_sync(self):
         r = subprocess.run([os.path.join(SK, "_shared", "sync.sh"), "--check"], capture_output=True, text=True)

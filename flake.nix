@@ -27,7 +27,8 @@
         full = pkgs.mkShell {
           packages = kitTools pkgs ++ (with pkgs; [
             temurin-bin-21                 # Arffornia_Mods (NeoForge 1.21.1), Arffornia_Proxy (Velocity)
-            php85 php85Packages.composer   # Arffornia_Website (Laravel 13, composer.json "php": "^8.5")
+            # Arffornia_Website (Laravel 13, composer.json "php": "^8.5"); its suite needs more than the 128 MB default
+            (php85.buildEnv { extraConfig = "memory_limit = 1G"; }) php85Packages.composer
             kustomize kubernetes-helm      # infra
             gitleaks pre-commit
           ]);

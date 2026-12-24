@@ -10,7 +10,7 @@
 # A session started outside a repo (the multi-repo root) gates the repos the main agent touched,
 # then lists once the repos subagents touched that still have no review for their current tree.
 #  4. Process hygiene (hygiene.sh): processes this session left running (> 5 min or > 300 MB) and
-#     running arf-* user units block once per set, with "stop them or say why".
+#     running arf-* user units of this session's own worktrees block once per set, with "stop them or say why".
 # Reminders fire once per change set. Loop safety: with stop_hook_active=true the reminders are
 # skipped, the check gate only re-runs if the tree changed since the last failure, and the review
 # gate never asks twice for the same tree.
@@ -19,7 +19,7 @@ set -euo pipefail
 . "$(dirname "$0")/gates.sh"
 . "$(dirname "$0")/hygiene.sh"
 read_input
-hygiene_check main
+hygiene_check main "$( { repo_root || true; [ -z "$(json_get .session_id)" ] || cat "$(dirname "$(touched_file main)")"/*.touched 2>/dev/null || true; } | sort -u)"
 sd="" base="" porcelain=""   # set by gate_prepare (gates.sh)
 
 block_with() { # <reason> (the hygiene list, when any, rides along)

@@ -577,7 +577,22 @@ cat > "$H/procs" <<'EOF_P'
 112 100 900 4000 1 /bin/bash -c source ~/.env; npx -y @x/mcp
 113 112 900 4000 1 node /x/mcp/index.js
 EOF_P
-printf '#!/usr/bin/env bash\nprintf "arf-imagegen.service loaded active running image stack\\n"\n' > "$H/systemctl"; chmod +x "$H/systemctl"
+OW="$H/wt-mine"; git init -q "$OW"; OW="$(git -C "$OW" rev-parse --show-toplevel)"
+cat > "$H/systemctl" <<EOF_S
+#!/usr/bin/env bash
+case "\$*" in
+  *list-units*) for u in imagegen cwd other sibling; do echo "arf-\$u.service loaded active running x"; done ;;
+  *arf-imagegen*) echo "ExecStart={ path=/bin/bash ; argv[]=/bin/bash -c cd $OW && make images ; }" ;;
+  *arf-cwd*) echo "MainPID=900" ;;
+  *arf-other*) printf 'WorkingDirectory=/ws/wt-theirs\nMainPID=901\n' ;;
+  *arf-sibling*) echo "WorkingDirectory=$OW-018" ;;
+esac
+EOF_S
+chmod +x "$H/systemctl"
+printf '900 %s/build\n901 /ws/wt-theirs\n104 %s\n105 /ws/wt-theirs\n' "$OW" "$OW" > "$H/cwd"
+export ARFFORNIA_PROC_CWD="$H/cwd"
+hown() { mkdir -p "$T/state/arffornia-harness/$1"; printf '%s\n' "$OW" > "$T/state/arffornia-harness/$1/$2.touched"; }
+hown hy1 ag0
 hy() { # <script> <json>: run with the fixture
   local e="$T/err"; RC=0
   OUT="$(printf '%s' "$2" | CLAUDE_PID=100 ARFFORNIA_PROC_SNAPSHOT="$H/procs" ARFFORNIA_SYSTEMCTL="${3:-$T/no-systemctl}" CLAUDE_PROJECT_DIR="$W" bash "$S/$1" 2>"$e")" || RC=$?
@@ -589,15 +604,22 @@ printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && printf '%s' "$r" |
   && printf '%s' "$r" | grep -qF 'pid 105, 120 min' && printf '%s' "$r" | grep -qF 'pid 108, 1 min, 500 MB' \
   && printf '%s' "$r" | grep -qF 'systemd user unit arf-imagegen.service' && printf '%s' "$r" | grep -qF 'Stop them or say why they must keep running' \
   && printf '%s' "$r" | grep -q 'docker compose down' && ok "Stop blocks with the session's stray processes and arf-* units" || ko "hygiene stop" "$OUT"
+printf '%s' "$r" | grep -qF 'unit arf-cwd.service' && ! printf '%s' "$r" | grep -qE 'arf-(other|sibling)' && ok "hygiene: units of other worktrees are not listed" || ko "hygiene own units" "$r"
+hy stop.sh '{"session_id":"hy0","cwd":"/","stop_hook_active":false}' "$H/systemctl"
+! printf '%s' "$OUT" | grep -q 'systemd user unit' && ok "hygiene: a session that touched no repo gets no unit" || ko "hygiene no own" "$OUT"
 ! printf '%s' "$r" | grep -qE 'pid (100|101|102|103|106|107|110|111|112|113),' && ok "hygiene skips claude, MCP servers (also behind bash <script> or bash -c wrappers), waiting tool shells, other sessions, young small processes" || ko "hygiene exclusions" "$r"
 hy stop.sh '{"session_id":"hy1","cwd":"/","stop_hook_active":true}' "$H/systemctl"
 [ -z "$OUT" ] && ok "hygiene: the same set is told once" || ko "hygiene once" "$OUT"
 printf '109 1 4000 10000 1 Xvfb :100\n' >> "$H/procs"
 hy stop.sh '{"session_id":"hy1","cwd":"/","stop_hook_active":true}' "$H/systemctl"
 printf '%s' "$OUT" | jq -r '.reason' | grep -qF 'pid 109,' && ok "hygiene: a new stray process is told again" || ko "hygiene new set" "$OUT"
-hy subagent-stop.sh '{"session_id":"hy2","agent_id":"ag1","cwd":"/","stop_hook_active":false}'
+hy subagent-stop.sh '{"session_id":"hy2","agent_id":"ag1","cwd":"/","stop_hook_active":false}' "$H/systemctl"
+[ -z "$OUT" ] && ok "SubagentStop: an agent that changed nothing gets no process list" || ko "hygiene reader" "$OUT"
+hown hy2 ag1
+hy subagent-stop.sh '{"session_id":"hy2","agent_id":"ag1","cwd":"/","stop_hook_active":false}' "$H/systemctl"
 printf '%s' "$OUT" | jq -e '.decision == null and .hookSpecificOutput.hookEventName=="SubagentStop"' >/dev/null \
-  && printf '%s' "$OUT" | jq -r '.hookSpecificOutput.additionalContext' | grep -qF 'pid 105,' && ok "SubagentStop: stray processes as non-blocking context" || ko "hygiene subagent" "$OUT"
+  && printf '%s' "$OUT" | jq -r '.hookSpecificOutput.additionalContext' | grep -qF 'pid 104,' && ok "SubagentStop: its own stray processes as non-blocking context" || ko "hygiene subagent" "$OUT"
+c="$(ctx)"; printf '%s' "$c" | grep -q 'arf-imagegen' && ! printf '%s' "$c" | grep -qE 'pid 105,|arf-(other|sibling)' && ok "SubagentStop: other agents' processes and units are not listed" || ko "hygiene subagent others" "$c"
 hy stop.sh '{"cwd":"/","stop_hook_active":false}'
 [ -z "$OUT" ] && ok "hygiene: no session id, no scan" || ko "hygiene no sid" "$OUT"
 OUT="$(printf '{"session_id":"hy3","cwd":"/"}' | ARFFORNIA_NO_PROC_CHECK=1 CLAUDE_PID=100 ARFFORNIA_PROC_SNAPSHOT="$H/procs" bash "$S/stop.sh")"
@@ -611,9 +633,10 @@ got="$(ARFFORNIA_PROC_SNAPSHOT="$H/procs.self" bash -c ". '$S/lib.sh'; . '$S/hyg
 [ "$got" = "402|150|3|Xvfb :7" ] && ok "hygiene finds claude from the hook's ancestors without CLAUDE_PID" || ko "hygiene claude fallback" "$got"
 got="$(ARFFORNIA_PROC_MIN_AGE=99999x ARFFORNIA_PROC_SNAPSHOT="$H/procs.self" bash -c ". '$S/lib.sh'; . '$S/hygiene.sh'; stray_processes s '' 500")"
 [ "$got" = "402|150|3|Xvfb :7" ] && ok "hygiene: a non-numeric threshold falls back to the default" || ko "hygiene threshold" "$got"
+hown hy5 ag2
 hy subagent-stop.sh '{"session_id":"hy5","agent_id":"ag2","cwd":"/","stop_hook_active":false}'
-printf '%s' "$OUT" | jq -r '.hookSpecificOutput.additionalContext' | grep -qF 'act only on the ones you started' \
-  && ok "SubagentStop: the list says other agents may own some" || ko "hygiene subagent ownership" "$OUT"
+printf '%s' "$OUT" | jq -r '.hookSpecificOutput.additionalContext' | grep -qF 'must still hold your full report' \
+  && ok "SubagentStop: the list asks to keep the full report" || ko "hygiene subagent ownership" "$OUT"
 if [ -r /proc/self/environ ] && command -v ps >/dev/null; then
   # Real scan: a process started with a fake session id, thresholds at 0, claude pid that is not
   # its ancestor (an orphan-like process): it must be listed, quickly.

@@ -180,7 +180,7 @@ self_match() {
     esac
   done
   [ "$full" = 1 ] && [ -n "$pat" ] || return 1
-  case "$pat" in *'$'[A-Za-z_{]*) return 1 ;; esac   # a variable: its value is not known here
+  case "$pat" in *'$'[A-Za-z_]*|*'${'*) return 1 ;; esac   # a variable: its value is not known here
   printf '/bin/bash -c %s' "$cmd_line" | tr '\n' ' ' | grep -qE -- "$pat" 2>/dev/null || return 1
   printf '%s' "$pat"
 }

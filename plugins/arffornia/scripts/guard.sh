@@ -155,6 +155,36 @@ is_infra_target() {
   return 1
 }
 
+# self_match <segment>: the pattern of this `pkill -f` / `pgrep -f` also matches the command line of
+# the shell that runs it (Claude's shell carries the whole command as an argument), so the kill
+# ends the agent's own shell first. Prints the pattern when it does.
+self_match() {
+  local seg_parts=() w quote full=0 skip=1 rest="$1" pat=""
+  read -r -a seg_parts <<<"$1" || true
+  for w in "${seg_parts[@]}"; do
+    rest="${rest#*"$w"}"
+    if [ "$skip" = 1 ]; then   # up to the command name, then after an option that takes a value
+      case "$w" in pkill|pgrep|*/pkill|*/pgrep) skip=0 ;; esac
+      continue
+    fi
+    [ "$skip" = value ] && { skip=0; continue; }
+    case "$w" in
+      -P*|--parent*|-x*|--exact) return 1 ;;   # children of one pid, or the exact command line
+      --signal|-u|-U|-g|-G|-t|-s|-F) skip=value ;;
+      --full) full=1 ;;
+      --*) ;;
+      -f*|-[a-zA-Z]*f*) full=1 ;;
+      -*) ;;
+      \"*|\'*) quote="${w:0:1}"; pat="$w$rest"; pat="${pat#?}"; pat="${pat%%"$quote"*}"; break ;;
+      *) pat="$w"; break ;;
+    esac
+  done
+  [ "$full" = 1 ] && [ -n "$pat" ] || return 1
+  case "$pat" in *'$'[A-Za-z_{]*) return 1 ;; esac   # a variable: its value is not known here
+  printf '/bin/bash -c %s' "$cmd_line" | tr '\n' ' ' | grep -qE -- "$pat" 2>/dev/null || return 1
+  printf '%s' "$pat"
+}
+
 # author_deferred <dir>: this subagent changed the repo and its branch's review is deferred.
 author_deferred() {
   local root list
@@ -246,6 +276,17 @@ check_segment() { # one simple command
     esac
     return 0
   fi
+
+  # Killing by a pattern that matches the agent's own shell.
+  case "$cmd" in pkill|pgrep)
+    local own_pattern kills=0
+    [ "$cmd" = pkill ] && kills=1
+    printf '%s' "$cmd_line" | grep -qE 'kill[^;&|]*(\$\(|`)[[:space:]]*pgrep|pgrep[^;&]*\|[^;&]*xargs[^;&]*kill' && kills=1
+    if [ "$kills" = 1 ] && own_pattern="$(self_match "$seg")"; then
+      block "\`$cmd -f $own_pattern\` matches the command line of your own shell too (it contains this command), so it kills your shell before anything else, and it can hit other agents' processes." \
+        "stop only what you started: \`systemctl --user stop arf-<slug>\` for a systemd-run unit, or save the pid at launch (\`cmd & echo \$! > <file>.pid\`) and \`kill \"\$(cat <file>.pid)\"\`. Lost the pid: \`pgrep -af <pattern>\`, then \`kill <pid>\`."
+    fi ;;
+  esac
 
   # Recording a review: never by the subagent that wrote the change and deferred its review.
   case "$cmd_line" in *review-stamp*)

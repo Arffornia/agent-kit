@@ -72,12 +72,12 @@ except PROGRESS.md); the only exception is the per-session touched-repo list (`t
 | `SessionStart` (startup, resume, clear, compact) | `session-start.sh` | Repo-state card as `additionalContext`: branch, ahead/behind, dirty files, last 5 commits, PR for the branch and its check runs, the newest active exec plan or PROGRESS.md "Now" plus the latest automatic handoff, top 3 open `agent-ready` issues by `priority:` label, verify commands parsed from the Makefile. Capped at 40 lines. GitHub data is cached 10 min and refreshed in the background | ~0.3 s warm, ~2 s on first run |
 | `UserPromptSubmit` | `issue-context.sh` | For `#12`, `Repo#12` or `Owner/Repo#12` (max 3): title, state, labels, milestone and the "Acceptance criteria" section, cached 30 min. Issue text is marked as data | < 0.1 s cached |
 | `UserPromptSubmit` | `prompt-signals.sh` | When the prompt looks like a correction of how the agent works (English or French: "no, I said…", "non, je t'ai dit…"), adds one line: address it, then record the lesson with `harness-feedback` if the harness should have prevented it | < 0.05 s |
-| `PreToolUse` (Bash, Edit, Write, NotebookEdit, Read) | `guard.sh` | Blocks force-push, push to `main`/`master` (explicit or implied), deleting remote branches, pushing tags, `git reset --hard` / `checkout .` / `clean -f` on a dirty tree, `gh pr merge` (and its `--admin` and API forms) on the infra repo, whose main Argo CD syncs to production, GraphQL merge mutations anywhere, releases / secrets / repo settings, hand edits to lockfiles and generated paths, and reading or copying secret-like files. Every block says why and what to do instead. From the second identical block in a session it also asks for a `harness-feedback` record | < 0.1 s |
-| `PostToolUse` (Edit, Write, MultiEdit, NotebookEdit, Bash) | `track.sh` | Records the repo root each agent changed, per session and agent (`main` or the subagent's `agent_id`), in `${XDG_STATE_HOME:-~/.local/state}/arffornia-harness/<session>/<agent>.touched`. Bash: each segment that looks like it writes (`git commit`, `sed -i`, `>`, `mv`, `make`, anything not on a read-only list), in the dir its `cd` / `git -C` names. Session dirs older than 7 days are pruned | < 0.1 s |
+| `PreToolUse` (Bash, Edit, Write, NotebookEdit, Read) | `guard.sh` | Blocks force-push, push to `main`/`master` (explicit or implied), deleting remote branches, pushing tags, `git reset --hard` / `checkout .` / `clean -f` on a dirty tree, `gh pr merge` (and its `--admin` and API forms) on the infra repo, whose main Argo CD syncs to production, GraphQL merge mutations anywhere, releases / secrets / repo settings, hand edits to lockfiles and generated paths, reading or copying secret-like files, `pkill -f` (or `kill $(pgrep -f …)`) with a pattern that matches the agent's own shell, hand-written review records, and a review stamp recorded by the subagent that wrote a change whose review is deferred. Every block says why and what to do instead. From the second identical block in a session it also asks for a `harness-feedback` record | < 0.1 s |
+| `PostToolUse` (Edit, Write, MultiEdit, NotebookEdit, Bash) | `track.sh` | Records the repo root each agent changed, per session and agent (`main` or the subagent's `agent_id`), in `${XDG_STATE_HOME:-~/.local/state}/arffornia-harness/<session>/<agent>.touched`. Bash: each segment that looks like it writes (`git commit`, `sed -i`, `>`, `mv`, `make`, anything not on a read-only list), in the dir its `cd` / `git -C` names. Session dirs older than 7 days are pruned. After `git worktree add`, names the install command (`worktree-deps.sh`) when the new worktree lacks `node_modules` or `vendor` | < 0.1 s |
 | `PostToolUse` (Edit, Write) | `post-edit.sh` | Formats then lints only the edited file: `make fmt FILE=` / `make lint FILE=` when the Makefile recipe uses `$(FILE)`, else per-stack fallbacks if installed. Findings go back to Claude, capped at 25 lines | tool time |
-| `Stop` | `stop.sh` | 1. **Check gate**: if the branch has changes, `make check` must pass (cached per tree). 2. **Review gate**: if this session changed the work tree (vs the tree SessionStart recorded), the branch changes ≥ 10 lines of code, and the current tree has no review stamp, block once with "run the arffornia:review skill" (see below). 3. Once per change set: docs reminder and PROGRESS.md reminder | `make check` time, ~50 ms for the review gate |
+| `Stop` | `stop.sh` | 1. **Check gate**: if the branch has changes, `make check` must pass (cached per tree), run in the repo's nix dev shell (see below). 2. **Review gate**: if this session changed the work tree (vs the tree SessionStart recorded), the branch changes ≥ 10 lines of code, and the current tree has no review stamp, block once with "run the arffornia:review skill" (see below). 3. Once per change set: docs reminder and PROGRESS.md reminder | `make check` time, ~50 ms for the review gate |
 | `SubagentStop` | `subagent-stop.sh` | The same two gates (`gates.sh`) over every repo the stopping subagent touched; the review block tells it to run the review skill with `cd <repo> &&`. Blocks with `{"decision":"block"}`, once per tree state | `make check` time |
-| `Stop`, `SubagentStop` | `hygiene.sh` | Process hygiene: processes whose environment carries this session's `CLAUDE_CODE_SESSION_ID` (Linux `/proc`; skipped elsewhere), alive > 5 min or > 300 MB, minus claude itself, its waiting tool shells and whatever its other children run (MCP servers, even behind a shell wrapper; nothing is listed when no claude process is found), plus running `systemctl --user` units named `arf-*`. Main Stop blocks once per set with "stop them or say why they must keep running" and a reminder to stop docker stacks (containers are not children); SubagentStop adds it as non-blocking context. `ARFFORNIA_NO_PROC_CHECK=1` turns it off | ~60 ms |
+| `Stop`, `SubagentStop` | `hygiene.sh` | Process hygiene: processes whose environment carries this session's `CLAUDE_CODE_SESSION_ID` (Linux `/proc`; skipped elsewhere), alive > 5 min or > 300 MB, minus claude itself, its waiting tool shells and whatever its other children run (MCP servers, even behind a shell wrapper; nothing is listed when no claude process is found), plus running `systemctl --user` units named `arf-*` that work in one of the caller's own worktrees (working directory, a process in it, or its path in the command). A subagent only sees processes and units of the worktrees it changed, and nothing when it changed none; the main agent sees its whole session and the worktrees that session touched. Main Stop blocks once per set with "stop them or say why they must keep running" and a reminder to stop docker stacks (containers are not children); SubagentStop adds it as non-blocking context. `ARFFORNIA_NO_PROC_CHECK=1` turns it off | ~60 ms |
 | `PreCompact`, `SessionEnd` | `handoff.sh` | Appends an automatic entry to PROGRESS.md: date, branch, commits ahead, uncommitted files, TODO/FIXME lines added on the branch. Skips duplicates, keeps the last 5, never commits | < 0.1 s |
 
 ### Multi-repo root sessions
@@ -98,9 +98,24 @@ session found it") is recorded by `guard.sh` before the first change to each rep
 write detection is a heuristic that errs towards recording: a false hit only costs a cached gate
 run on an unchanged tree.
 
-`plugins/arffornia/scripts/tests/run.sh` exercises every script in a throwaway repo (188 cases),
+`plugins/arffornia/scripts/tests/run.sh` exercises every script in a throwaway repo (242 cases),
 and `tests/portability.sh` rejects bash 4 and GNU-only constructs. The kit's CI runs both on
 Linux x86_64, Linux arm64 and macOS arm64 with the system `/bin/bash` 3.2.
+
+### Toolchain of the check gate
+
+The hook's own shell is not the repo's toolchain (system PHP 8.3, no libXext, no noodle). So the gate runs:
+
+1. repo with a `flake.nix`: `nix develop -c make check`, or the shell `AGENTS.md` names with
+   `nix develop .#<shell> -c make check`;
+2. no flake: the shell `AGENTS.md` names in the same form, only from `github:Arffornia/…`
+   (the website: `nix develop github:Arffornia/agent-kit#full -c make check`);
+3. otherwise, or without nix, plain `make check`.
+
+Only the shell is read from `AGENTS.md`, never a command. A shell that does not open is said in the
+log and the check runs outside it, so a red check still blocks. When it is red and `node_modules` or
+`vendor` is missing, the message names `worktree-deps.sh <dir>`: the agent runs it, the hook does
+not, because package install scripts belong inside the agent's sandbox.
 
 Escape hatches for humans: `ARFFORNIA_SKIP_CHECK=1` (skip the check gate),
 `ARFFORNIA_SKIP_REVIEW=1` (skip the review gate), `ARFFORNIA_REVIEW_MIN_LINES` (default 10),
@@ -144,6 +159,18 @@ Design choices, and why:
   trigger a review nor invalidate a stamp. It blocks **once per tree state**, never loops (Claude Code also caps a Stop
   hook at 8 consecutive blocks), skips docs, lockfiles and generated files, and caps the rounds
   at 3 per branch. Only the model work costs tokens, and only when there is code to review.
+- **Own change only.** The base is the merge base with the default branch. A stacked branch says so
+  once: `review-stamp.sh base origin/<parent>`. It is refused when the parent has no pull request, already
+  holds every commit of the branch, or is already on the default branch, so it cannot hide unreviewed
+  commits, and the PR block names it. After a merge of main or of the parent, the diff, the line
+  count and the stamp leave the merged commits out; a conflict resolution still needs a review.
+- **Deferred review.** When the brief forbids review agents or gives the review to the orchestrator:
+  `review-stamp.sh defer --reason "<the rule>"`, once per branch. The subagent can stop, but
+  nothing counts as reviewed: `status` stays `reviewed=no`, the PR block opens with "Not reviewed:
+  deferred to the orchestrator", the root Stop lists the repo to the orchestrator, and the guard
+  refuses a stamp from the subagent that wrote the change. A recorded review ends the deferral.
+  The guard is a tripwire for honest agents, not a lock: a stamp is a local file, and a session that
+  works alone is not told apart from its orchestrator.
 - **Independence.** Finders and verifiers are fresh subagents that never saw the conversation;
   the session that wrote the code only merges their verdicts mechanically (drop refuted, keep
   confirmed). A verifier never checks its own candidate. Depth stays at one level of subagents,

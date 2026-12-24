@@ -12,7 +12,7 @@ hooks), the templates repos copy, a cloud setup script and a Codex skills sync. 
 | `.claude-plugin/marketplace.json` | Marketplace `agent-kit`; one entry `arffornia` → `./plugins/arffornia` |
 | `plugins/arffornia/.claude-plugin/plugin.json` | Plugin manifest (no `version`: users track commits) |
 | `plugins/arffornia/hooks/hooks.json` | Hook wiring (exec form, `${CLAUDE_PLUGIN_ROOT}`), loaded automatically |
-| `plugins/arffornia/scripts/*.sh` | Hook scripts; `lib.sh` is shared; `review-stamp.sh` holds the in-session review state; `tests/run.sh` is the suite, `tests/portability.sh` the bash 3.2 / BSD lint |
+| `plugins/arffornia/scripts/*.sh` | Hook scripts; `lib.sh` is shared; `review-stamp.sh` holds the in-session review state; `worktree-deps.sh` installs what a new worktree lacks; `tests/run.sh` is the suite, `tests/portability.sh` the bash 3.2 / BSD lint |
 | `plugins/arffornia/skills/<name>/SKILL.md` | One folder per skill, namespaced `/arffornia:<name>` |
 | `plugins/arffornia/agents/*.md` | Subagents (`arffornia:reviewer`, …) |
 | `templates/` | AGENTS.md map, REVIEW.md, `.claude/settings.json` + `rules/`, PROGRESS.md, exec plans, GOLDEN_PRINCIPLES, QUALITY_SCORE, risk.yml, `scripts/init`, `ci/`, `guards/` |
@@ -71,4 +71,5 @@ jq . plugins/arffornia/hooks/hooks.json templates/.claude/settings.json >/dev/nu
 - `gh pr list`/`gh issue list` use GraphQL; the scripts use `gh api` REST so they also work
   where GraphQL is unavailable.
 - Hooks run outside the Bash sandbox, with the user's full access: never run repo-provided code
-  from a hook beyond the repo's Makefile targets and its installed dev tools (`node_modules/.bin`, `vendor/bin`).
+  from a hook beyond the repo's Makefile targets (in its nix dev shell, `in_dev_shell`) and its installed dev tools
+  (`node_modules/.bin`, `vendor/bin`). Dependency installs are the agent's to run (`worktree-deps.sh`).

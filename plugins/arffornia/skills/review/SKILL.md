@@ -35,6 +35,14 @@ bash "$S" diff --stat     # what will be reviewed (untracked files included)
 plus any earlier finding whose lines changed. `round` already at `max_rounds`: do not review
 again; say so in your report.
 
+Stacked branch (its parent is another open PR): run `bash "$S" base origin/<parent>` first, so only
+its own change is counted. Commits merged from the base since the last review are left out already.
+
+Review forbidden by your brief, or given to the orchestrator: do not run this skill. Run
+`bash "$S" defer --reason "<the rule, quoted>"` once and stop. `status` then prints `deferred=…` and
+`reviewed=no`. The orchestrator reviews from inside that worktree and records the stamp, which ends
+the deferral. Never record a stamp for a review that did not take place.
+
 PR mode: `gh api repos/Arffornia/<repo>/pulls/<n> --jq '.title, .body, .html_url, .head.sha, .base.ref'`
 and `gh pr diff <n>`. Skip when the PR is closed or merged, or only generated files changed.
 

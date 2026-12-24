@@ -4,6 +4,7 @@
 # Rule: a missing tool means "do nothing quietly", never a failed hook.
 
 HOOK_INPUT=""
+SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Read the hook's JSON input from stdin once.
 read_input() {
@@ -268,6 +269,31 @@ $(split_segments "$1")
 EOF_SEGS
 }
 
+# added_worktree <cmd> <start dir>: the directory a `git worktree add` in this command created.
+added_worktree() {
+  local d="$2" seg g i w
+  while IFS= read -r seg; do
+    seg_words "$seg"
+    [ "${#SEG_WORDS[@]}" -gt 0 ] || continue
+    case "${SEG_WORDS[0]}" in
+      cd|pushd) g="$(resolve_dir "${SEG_WORDS[1]:-}" "$d")"; [ -n "$g" ] && d="$g"; continue ;;
+      git) ;;
+      *) continue ;;
+    esac
+    case " ${SEG_WORDS[*]} " in *" worktree add "*) ;; *) continue ;; esac
+    g="$(git_c_dir "$d" "${SEG_WORDS[@]}")"
+    i=1
+    while [ "${SEG_WORDS[$i]}" != add ]; do i=$((i+1)); done
+    i=$((i+1))
+    while [ "$i" -lt "${#SEG_WORDS[@]}" ]; do
+      w="${SEG_WORDS[$i]}"
+      case "$w" in -b|-B|--reason) i=$((i+2)) ;; -*) i=$((i+1)) ;; *) resolve_dir "$w" "${g:-$d}"; return 0 ;; esac
+    done
+  done <<EOF_SEGS
+$(split_segments "$1")
+EOF_SEGS
+}
+
 # Per-worktree state dir (check cache, reminders) and shared cache dir (gh data).
 state_dir() {
   local g
@@ -448,6 +474,50 @@ EOF_BETWEEN
 
 # kv_get <file> <key>: value of a `key=value` line (empty when missing).
 kv_get() { [ -f "$1" ] && sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1 || true; }
+
+# dev_shell_ref: the nix dev shell this repo's commands run in (current dir = repo root), or empty.
+# Its own flake wins (AGENTS.md may name another of its shells with `nix develop .#x -c make check`).
+# Without a flake: the shell of the same line in AGENTS.md, only from the Arffornia organisation.
+dev_shell_ref() {
+  local declared=""
+  have nix || return 0
+  if [ -f AGENTS.md ]; then
+    declared="$(grep -oE 'nix develop [A-Za-z0-9:/.#_-]+ -c make check' AGENTS.md 2>/dev/null | head -n 1 | cut -d' ' -f3 || true)"
+  fi
+  if [ -f flake.nix ]; then
+    case "$declared" in .\#*) printf '%s' "$declared" ;; *) printf '.' ;; esac
+  else
+    case "$declared" in *..*) ;; github:Arffornia/*) printf '%s' "$declared" ;; esac
+  fi
+  return 0
+}
+
+# in_dev_shell <cmd...>: run it in dev_shell_ref, or directly when there is none. A shell that does
+# not open says so and the command runs outside it, so its own result still decides.
+in_dev_shell() {
+  local ref opened rc=0
+  ref="$(dev_shell_ref)"
+  [ -n "$ref" ] || { "$@"; return $?; }
+  opened="$(mktemp "${TMPDIR:-/tmp}/arffornia-shell.XXXXXX")" || { "$@"; return $?; }
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  nix --extra-experimental-features 'nix-command flakes' develop "$ref" --no-write-lock-file \
+    -c bash -c 'echo yes > "$1"; shift; exec "$@"' _ "$opened" "$@" || rc=$?
+  if [ ! -s "$opened" ]; then
+    printf 'arffornia: the dev shell %s did not open (exit %s), running outside it: %s\n' "$ref" "$rc" "$*"
+    rc=0; "$@" || rc=$?
+  fi
+  rm -f "$opened"
+  return "$rc"
+}
+
+# deps_missing: dependency directories a lockfile asks for and this checkout does not have (a new
+# worktree starts without the ignored ones). Current dir = repo root.
+deps_missing() {
+  local m=""
+  if [ -f package-lock.json ] && [ ! -e node_modules ] && grep -q '"node_modules/' package-lock.json; then m="node_modules"; fi
+  if [ -f composer.lock ] && [ ! -e vendor/autoload.php ]; then m="${m:+$m }vendor"; fi
+  printf '%s' "$m"
+}
 
 # Makefile helpers.
 has_make_target() {

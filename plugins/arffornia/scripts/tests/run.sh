@@ -175,6 +175,58 @@ printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && ok "stop_hook_acti
 rm FAIL; st true; [ -z "$OUT" ] && ok "stop passes once fixed" || ko "stop passes once fixed" "$OUT"
 touch FAIL; OUT="$(printf '{}' | ARFFORNIA_SKIP_CHECK=1 CLAUDE_PROJECT_DIR="$T/repo" bash "$S/stop.sh")"; [ -z "$OUT" ] && ok "ARFFORNIA_SKIP_CHECK=1 skips the gate" || ko "skip gate"; rm FAIL
 
+# ---------- dev shell and dependencies of the check gate ----------
+DV="$T/dev"; FB="$T/fakebin"; mkdir -p "$DV" "$FB"
+cat > "$FB/nix" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$NIX_LOG"
+[ "${NIX_BROKEN:-}" = 1 ] && { echo "error: no dev shell"; exit 1; }
+while [ "$1" != -c ]; do shift; done
+shift; IN_REPO_SHELL=1 exec "$@"
+EOF
+cat > "$FB/npm" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = ci ] && [ "${IN_REPO_SHELL:-}" = 1 ] && mkdir -p node_modules
+EOF
+chmod +x "$FB/nix" "$FB/npm"
+git init -q -b main "$DV"
+(
+  cd "$DV" || exit 1
+  git config user.email t@example.invalid; git config user.name test; git config commit.gpgsign false
+  printf 'check:\n\t@test -n "$(IN_REPO_SHELL)" || { echo "wrong toolchain"; exit 1; }\n\t@test ! -f package-lock.json || test -d node_modules || { echo "vite: not found"; exit 1; }\n' > Makefile
+  printf 'node_modules/\nvendor/\n' > .gitignore; git add -A; git commit -qm init
+)
+dst() { # [stop_hook_active]: stop.sh in the fixture with the fake nix
+  : > "$T/nix.log"
+  OUT="$(printf '{"cwd":"%s","stop_hook_active":%s}' "$DV" "${1:-false}" | NIX_LOG="$T/nix.log" PATH="$FB:$PATH" CLAUDE_PROJECT_DIR="$DV" bash "$S/stop.sh" 2>/dev/null)"
+}
+blocked() { printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null 2>&1; }
+echo 1 > "$DV/n"; dst
+blocked && printf '%s' "$OUT" | grep -q 'wrong toolchain' && [ ! -s "$T/nix.log" ] && ok "check gate: no flake and no declared shell runs plain make check" || ko "dev shell none" "$OUT"
+echo '{}' > "$DV/flake.nix"; dst
+! blocked && grep -q 'develop \. ' "$T/nix.log" && ok "check gate: a repo with a flake is checked in its own dev shell" || ko "dev shell flake" "$OUT $(cat "$T/nix.log")"
+echo 2 > "$DV/n"; NIX_BROKEN=1; export NIX_BROKEN; dst; unset NIX_BROKEN
+blocked && printf '%s' "$OUT" | grep -q 'did not open' && printf '%s' "$OUT" | grep -q 'wrong toolchain' && ok "check gate: a dev shell that does not open is said, and the check still decides" || ko "dev shell broken" "$OUT"
+printf 'Run `nix develop .#web -c make check`.\n' > "$DV/AGENTS.md"; dst
+! blocked && grep -q 'develop \.#web ' "$T/nix.log" && ok "check gate: AGENTS.md names another shell of the repo's flake" || ko "dev shell named" "$OUT $(cat "$T/nix.log")"
+rm "$DV/flake.nix"; printf 'Run `nix develop github:Arffornia/agent-kit#full -c make check`.\n' > "$DV/AGENTS.md"; dst
+! blocked && grep -q 'develop github:Arffornia/agent-kit#full ' "$T/nix.log" && ok "check gate: without a flake, the shell AGENTS.md declares" || ko "dev shell declared" "$OUT $(cat "$T/nix.log")"
+printf 'Run `nix develop github:someone/else -c make check`.\n' > "$DV/AGENTS.md"; dst
+blocked && [ ! -s "$T/nix.log" ] && ok "check gate: a shell from outside the organisation is never opened" || ko "dev shell foreign" "$OUT $(cat "$T/nix.log")"
+echo '{}' > "$DV/flake.nix"; printf '{"packages":{"node_modules/vite":{}}}\n' > "$DV/package-lock.json"; dst
+blocked && printf '%s' "$OUT" | grep -q 'node_modules missing' && printf '%s' "$OUT" | grep -q 'worktree-deps.sh' && ok "check gate: red without node_modules names the install command" || ko "deps hint" "$OUT"
+dst true; [ -z "$OUT" ] && ok "check gate: still missing on a hook-driven stop, no loop" || ko "deps loop" "$OUT"
+(cd / && NIX_LOG="$T/nix.log" PATH="$FB:$PATH" bash "$S/worktree-deps.sh" "$DV" >/dev/null 2>&1)
+[ -d "$DV/node_modules" ] && ok "worktree-deps installs from the lockfile inside the dev shell" || ko "worktree-deps"
+echo red > "$DV/node_modules/x"; NIX_BROKEN=1; export NIX_BROKEN; dst true; unset NIX_BROKEN
+blocked && ! printf '%s' "$OUT" | grep -q 'node_modules missing' && ok "check gate: re-runs once the dependencies are there, and a red check still blocks" || ko "deps recheck" "$OUT"
+(cd "$DV" && git add -A && git commit -qm lock && git worktree add -q -b wt "$T/dev-wt")
+wta() { hook track.sh "$(jq -nc --arg c "$DV" --arg cmd "$1" '{session_id:"dv",cwd:$c,tool_name:"Bash",tool_input:{command:$cmd}}')"; }
+wta "git worktree add -b wt ../dev-wt main"
+ctx | grep -qF "worktree-deps.sh\" \"$T/dev/../dev-wt\"" && ok "track: a new worktree without node_modules names the install command" || ko "worktree hint" "$OUT"
+mkdir "$T/dev-wt/node_modules"; wta "git worktree add -b wt ../dev-wt main"
+[ -z "$OUT" ] && ok "track: silent when the worktree has its dependencies" || ko "worktree hint silent" "$OUT"
+
 # ---------- review gate (stop.sh) + review-stamp.sh ----------
 RS() { CLAUDE_PROJECT_DIR="$T/repo" bash "$S/review-stamp.sh" "$@"; }
 HS="$(git rev-parse --absolute-git-dir)/claude-harness"

@@ -6,6 +6,8 @@
 #  Check gate: when the branch has changes, `make check` must pass. A pass is cached per tree
 #  state (HEAD + diff + untracked content), so an unchanged tree is never rebuilt. With
 #  stop_hook_active=true it only re-runs if the tree changed since the last failure.
+#  It runs in the repo's nix dev shell (in_dev_shell, lib.sh). A red check in a checkout without
+#  node_modules or vendor names the install command, and re-runs once they are there.
 #  Review gate: when this session changed the work tree (vs the tree recorded at SessionStart or
 #  at the first edit), the branch changes at least ARFFORNIA_REVIEW_MIN_LINES lines of code
 #  (default 10; docs, lockfiles and generated files excluded) and the current tree has no review
@@ -40,19 +42,24 @@ tree_key() {
 
 # check_gate <stop_hook_active> [where]: run in the repo after gate_prepare.
 check_gate() {
-  local active="$1" where="${2:-}" key log
+  local active="$1" where="${2:-}" key log missing failed ref
   has_make_target check && have make || return 0
   key="$(tree_key)"
   [ "$(cat "$sd/check-ok" 2>/dev/null || true)" != "$key" ] || return 0
+  missing="$(deps_missing)"
+  failed="$key${missing:+ missing $missing}"   # installing them does not change the tree key
   # Stopped again without changing anything since the failure: let it stop (it must report red).
-  if [ "$active" = "true" ] && [ "$(cat "$sd/check-failed" 2>/dev/null || true)" = "$key" ]; then return 0; fi
+  if [ "$active" = "true" ] && [ "$(cat "$sd/check-failed" 2>/dev/null || true)" = "$failed" ]; then return 0; fi
   log="$sd/check.log"
-  if make check >"$log" 2>&1 </dev/null; then
+  if in_dev_shell make check >"$log" 2>&1 </dev/null; then
     printf '%s\n' "$key" > "$sd/check-ok"; rm -f "$sd/check-failed"
   else
-    printf '%s\n' "$key" > "$sd/check-failed"
-    GATE_BLOCK="${where:+$where: }make check fails, so the work is not done. Fix it and stop again, or, if it cannot be fixed here, tell the user it is red and why (full log: $log). Last 40 lines:
+    printf '%s\n' "$failed" > "$sd/check-failed"
+    ref="$(dev_shell_ref)"
+    GATE_BLOCK="${where:+$where: }make check fails${ref:+ (run with \`nix develop $ref -c make check\`)}, so the work is not done. Fix it and stop again, or, if it cannot be fixed here, tell the user it is red and why (full log: $log). Last 40 lines:
 $(tail -n 40 "$log")"
+    [ -n "$missing" ] && GATE_BLOCK="${where:+$where: }$missing missing in this checkout (a new worktree starts without them). Run \`bash \"$SCRIPTS_DIR/worktree-deps.sh\" \"$PWD\"\` first, then stop again.
+$GATE_BLOCK"
   fi
   return 0
 }

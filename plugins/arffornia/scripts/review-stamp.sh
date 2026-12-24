@@ -8,6 +8,8 @@
 #                                           this branch is stacked: compare it to its parent branch
 #   review-stamp.sh record --level L --counts "Findings: ..." [--blocking N] [--findings FILE.json]
 #                                           stamp the current tree as reviewed (one round)
+#   review-stamp.sh defer --reason "..."    no review here, the orchestrator does it (kept for the branch
+#                                           until a review is recorded; reviewed stays "no")
 #   review-stamp.sh label [--round N] <id> <fixed|wrong|intended|noise> [note]   (default: latest round)
 #                                           what happened to a finding (feeds evals via the PR body)
 #   review-stamp.sh summary                 Markdown block for the PR body, with a machine-readable marker
@@ -44,6 +46,7 @@ case "$cmd" in
     printf 'branch=%s\nbase=%s\ntree=%s\nreviewed=%s\nround=%s\nmax_rounds=%s\ncode_lines_changed=%s\n' \
       "$branch" "$base" "$tree" "$reviewed" "$round" "${ARFFORNIA_REVIEW_MAX_ROUNDS:-3}" "$lines"
     parent_base >/dev/null && printf 'stacked_on=%s\n' "$(kv_get "$sd/review-base" ref)"
+    [ "$reviewed" = no ] && df="$(deferral_file)" && printf 'deferred=%s\n' "$(kv_get "$df" reason)"
     if [ "$round" -gt 0 ]; then
       printf 'mode=delta\nlast_snapshot=%s\nlast_counts=%s\n' "$(kv_get "$ST" commit)" "$(kv_get "$ST" counts)"
     else
@@ -124,10 +127,28 @@ EOF_NAMES
       printf 'tree=%s\ncommit=%s\nbranch=%s\nbase=%s\nround=%s\nlevel=%s\nblocking=%s\ncounts=%s\ndate=%s\n' \
         "$tree" "$commit" "$branch" "$base" "$round" "$level" "$blocking" "$counts" "$(now)"
     } > "$ST.tmp" && mv "$ST.tmp" "$ST"
+    df="$(deferral_file)" && rm -f "$df"   # the deferred review has now taken place
     jq -nc --arg d "$(now)" --arg b "$branch" --arg base "$base" --arg t "$tree" --arg c "$commit" \
       --argjson r "$round" --arg l "$level" --arg counts "$counts" --argjson blk "$blocking" --argjson f "$fjson" \
       '{type:"review", date:$d, branch:$b, base:$base, tree:$t, snapshot:$c, round:$r, level:$l, counts:$counts, blocking:$blk, findings:($f | map(. + {round:$r}))}' >> "$LOG"
     printf 'Recorded review round %s for %s (tree %s): %s\n' "$round" "$branch" "${tree:0:12}" "$counts"
+    ;;
+  defer)
+    reason=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --reason) [ $# -ge 2 ] || die "--reason needs a text"; reason="$2"; shift 2 ;;
+        *) die "unknown option $1" ;;
+      esac
+    done
+    reason="$(printf '%s' "$reason" | tr '\n\r\t' '   ' | tr -d '<>`' | cut -c1-300)"
+    [ "${#reason}" -ge 10 ] || die "--reason must quote the rule or brief that gives the review to the orchestrator"
+    [ "$branch" != detached ] || die "not on a branch"
+    tree="$(snapshot_tree)" || die "cannot snapshot the work tree"
+    is_reviewed "$ST" "$tree" && die "this tree already has a review stamp, nothing to defer"
+    if df="$(deferral_file)"; then echo "Already deferred: $(kv_get "$df" reason)"; exit 0; fi
+    printf 'branch=%s\ntree=%s\ndate=%s\nreason=%s\n' "$branch" "$tree" "$(now)" "$reason" > "$sd/review-deferred"
+    printf 'Review of %s deferred to the orchestrator. The tree is still NOT reviewed: say so in your report, and put the output of `review-stamp.sh summary` in the PR body.\n' "$branch"
     ;;
   label)
     lr=""; [ "${1:-}" = "--round" ] && { lr="${2:-}"; shift 2; }
@@ -148,6 +169,15 @@ EOF_NAMES
     ;;
   summary)
     need_jq
+    if parent_base >/dev/null; then
+      printf 'Compared to `%s` (%s), not to the default branch.\n\n' "$(kv_get "$sd/review-base" ref)" "$(kv_get "$sd/review-base" pr)"
+    fi
+    tree="$(snapshot_tree)" || die "cannot snapshot the work tree"
+    if df="$(deferral_file)" && ! is_reviewed "$ST" "$tree"; then
+      printf '### Not reviewed: deferred to the orchestrator\nNo independent review covers this tree. Reason given on %s: %s\n\n' "$(kv_get "$df" date)" "$(kv_get "$df" reason)"
+      jq -nrc --arg b "$branch" --arg t "$tree" --arg d "$(kv_get "$df" date)" --arg r "$(kv_get "$df" reason)" \
+        '"<!-- arffornia-review-deferred v1 " + ({branch:$b, tree:$t, date:$d, reason:$r} | tojson | gsub("--"; "-\\u002d")) + " -->\n"'
+    fi
     [ -f "$LOG" ] || { printf 'No in-session review recorded on this branch.\n'; exit 0; }
     jq -rs --arg b "$branch" '
       [ .[] | select(.branch == $b) ] as $all
@@ -165,5 +195,5 @@ EOF_NAMES
                findings: ($f | map({round, id, severity, lens, path, title, label}))} | tojson | gsub("--"; "-\\u002d")) + " -->"
         end' "$LOG"
     ;;
-  *) die "unknown command $cmd (status | diff | record | label | summary)" ;;
+  *) die "unknown command $cmd (status | diff | base | record | defer | label | summary)" ;;
 esac

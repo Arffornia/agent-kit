@@ -48,7 +48,7 @@ main_list="$(touched_file main 2>/dev/null || true)"
 
 # Subagent repos with code changes and no review stamp for their current tree, told once per set.
 subagent_summary() { # [root gated by the caller]
-  local skip="${1:-}" dir all r rc pending="" k
+  local skip="${1:-}" dir all r rc deferral pending="" k
   [ -n "$main_list" ] || return 0
   dir="$(dirname "$main_list")"
   [ -d "$dir" ] || return 0
@@ -58,8 +58,9 @@ subagent_summary() { # [root gated by the caller]
     grep -qxF "$r" "$main_list" 2>/dev/null && continue   # already gated above
     gate_prepare "$r" || continue
     rc=0; review_state || rc=$?
+    deferral="$(deferral_file)" && deferral=", deferred to the orchestrator: $(kv_get "$deferral" reason)" || deferral=""
     [ "$rc" = 0 ] && pending="${pending:+$pending
-}- $r ($RG_LINES lines of code vs base, tree ${RG_TREE:0:12})"
+}- $r ($RG_LINES lines of code vs base, tree ${RG_TREE:0:12}$deferral)"
   done <<EOF_ALL
 $all
 EOF_ALL

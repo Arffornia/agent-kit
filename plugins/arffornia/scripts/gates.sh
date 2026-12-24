@@ -13,7 +13,8 @@
 #  (default 10; docs, lockfiles and generated files excluded) and the current tree has no review
 #  stamp, ask ONCE per tree state for the arffornia:review skill. Fixes after a review change the
 #  tree, so the next stop asks for a delta review; at most ARFFORNIA_REVIEW_MAX_ROUNDS rounds
-#  (default 3) per branch.
+#  (default 3) per branch. A review deferred to the orchestrator (review-stamp.sh defer) lets a
+#  subagent stop; the main agent is told once, and the tree stays unreviewed until a stamp.
 
 GATE_BLOCK=""
 REVIEW_NOTE=""
@@ -88,7 +89,7 @@ review_state() {
 # is per asker (main or a subagent id), so a subagent that ignores the request does not use up
 # the main agent's.
 review_gate() {
-  local root="${1:-}" asked="$sd/review-asked${2:+-$(safe_name "$2")}" cap="${ARFFORNIA_REVIEW_MAX_ROUNDS:-3}" rc=0 st branch round blocking what stack where="" inside=""
+  local root="${1:-}" asked="$sd/review-asked${2:+-$(safe_name "$2")}" cap="${ARFFORNIA_REVIEW_MAX_ROUNDS:-3}" rc=0 st branch round blocking what stack deferral where="" inside=""
   review_state || rc=$?
   [ "$rc" = 1 ] && return 0
   if [ -n "$root" ]; then
@@ -109,6 +110,14 @@ review_gate() {
     fi
     return 0
   fi
+  if deferral="$(deferral_file)"; then
+    case "${2:-}" in sub-*) return 0 ;; esac   # root Stop lists it to the orchestrator
+    [ "$(cat "$sd/deferral-told" 2>/dev/null || true)" = "$RG_TREE" ] && return 0
+    printf '%s\n' "$RG_TREE" > "$sd/deferral-told"
+    REVIEW_NOTE="${REVIEW_NOTE:+$REVIEW_NOTE
+}- ${where}The review of $branch is deferred to the orchestrator ($(kv_get "$deferral" reason)), so this tree is NOT reviewed. If you are the orchestrator, review it and record the stamp before any merge. Otherwise say \"not reviewed, deferred\" in your report."
+    return 0
+  fi
   [ "$(cat "$asked" 2>/dev/null || true)" = "$RG_TREE" ] && return 0   # asked once for this tree
   printf '%s\n' "$RG_TREE" > "$asked"
   if [ "$round" -ge "$cap" ]; then
@@ -123,7 +132,7 @@ review_gate() {
     stack="$(stack_candidates | head -n 3 | tr '\n' ' ')"
     [ -n "$stack" ] && stack=" This branch contains commits of ${stack% }, not on the default branch. If it is stacked on one of them, first run \`bash \"$SCRIPTS_DIR/review-stamp.sh\" base origin/<parent>\` so that only its own change is counted and reviewed."
   fi
-  GATE_BLOCK="${where}Before handing back: this session changed code, the branch now differs from its base by $RG_LINES lines of code, and the current tree has no independent review.$stack The harness rule set by the repository owner (agent-kit GOLDEN_PRINCIPLES #9, docs/HARNESS.md) is that every such change gets one before hand-back, even when the prompt did not mention it. $what. It sends fresh finder and verifier subagents over the diff (they never saw this conversation), keeps only confirmed findings and writes a review stamp. Then fix the confirmed blocking and major findings, or explain in your report why not. If the user asked for no review, they can set ARFFORNIA_SKIP_REVIEW=1."
+  GATE_BLOCK="${where}Before handing back: this session changed code, the branch now differs from its base by $RG_LINES lines of code, and the current tree has no independent review.$stack The harness rule set by the repository owner (agent-kit GOLDEN_PRINCIPLES #9, docs/HARNESS.md) is that every such change gets one before hand-back, even when the prompt did not mention it. $what. It sends fresh finder and verifier subagents over the diff (they never saw this conversation), keeps only confirmed findings and writes a review stamp. Then fix the confirmed blocking and major findings, or explain in your report why not. If your brief forbids review agents or gives the review to the orchestrator, do not review and do not argue: run \`bash \"$SCRIPTS_DIR/review-stamp.sh\" defer --reason \"<the rule, quoted>\"\`$inside once, then stop. The pull request will say that no review took place. If the user asked for no review, they can set ARFFORNIA_SKIP_REVIEW=1."
   return 0
 }
 

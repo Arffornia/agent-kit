@@ -511,6 +511,39 @@ mst; printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && printf '%s' "
   && ok "root Stop gates the repos the main agent touched" || ko "root main gate" "$OUT"
 mst true; [ -z "$OUT" ] && ok "root Stop: main gate asks once per tree" || ko "root main once" "$OUT"
 
+# ---------- review deferred to the orchestrator ----------
+MH="$(git -C "$M" rev-parse --absolute-git-dir)/claude-harness"
+RM() { (cd "$M" && bash "$S/review-stamp.sh" "$@" 2>&1); }
+wh guard.sh "$(wj Write "$(jq -nc --arg p "$M/src/def.txt" '{file_path:$p}')" d1)"
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "deferred $i" >> "$M/src/def.txt"; done
+wh track.sh "$(wj Write "$(jq -nc --arg p "$M/src/def.txt" '{file_path:$p}')" d1)"
+sub d1; printf '%s' "$OUT" | grep -q 'defer --reason' && ok "review gate says how to defer when the brief forbids a review" || ko "defer hint" "$OUT"
+grep -q 'must quote the rule' <<<"$(RM defer --reason no)" && [ ! -f "$MH/review-deferred" ] && ok "defer refuses an empty reason" || ko "defer reason"
+RM defer --reason 'ops/regles-agents.md: "the orchestrator reads" --> <b>' >/dev/null
+echo "one more" >> "$M/src/def.txt"
+sub d1; [ -z "$OUT" ] && ok "deferred: the subagent stops, also after a later change" || ko "deferred stop" "$OUT"
+grep -q '^reviewed=no$' <<<"$(RM status)" && grep -q '^deferred=ops/regles' <<<"$(RM status)" && ok "deferred: status still says reviewed=no" || ko "deferred status" "$(RM status)"
+sm="$(RM summary)"
+grep -q 'Not reviewed: deferred to the orchestrator' <<<"$sm" && printf '%s\n' "$sm" | sed -n 's/^<!-- arffornia-review-deferred v1 \(.*\) -->$/\1/p' | jq -e '.reason | startswith("ops/regles")' >/dev/null \
+  && ok "deferred: the PR block says no review took place, with the reason" || ko "deferred summary" "$sm"
+rec="$(jq -nc --arg c "cd $M && S=$S/review-stamp.sh; bash \"\$S\" record --level low --counts 'Findings: 0'" '{command:$c}')"
+wh guard.sh "$(wj Bash "$rec" d1)"
+[ "$RC" = 2 ] && printf '%s' "$ERR" | grep -q 'did not happen' && ok "deferred: the author cannot stamp its own change" || ko "deferred record" "rc=$RC $ERR"
+wh guard.sh "$(wj Bash "$rec" d2)"; r1=$RC; wh guard.sh "$(wj Bash "$rec")"
+[ "$r1$RC" = 00 ] && ok "deferred: the orchestrator or a fresh reviewer can stamp" || ko "deferred record others" "$r1 $RC $ERR"
+wh guard.sh "$(wj Write "$(jq -nc --arg p "$MH/review-stamp" '{file_path:$p}')" d1)"
+[ "$RC" = 2 ] && ok "guard: the review stamp cannot be written by hand" || ko "stamp by hand" "$ERR"
+wh stop.sh "{\"session_id\":\"sw2\",\"cwd\":\"$M\"}"
+printf '%s' "$OUT" | grep -q 'NOT reviewed' && ! printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && ok "deferred: the main agent is told the tree is not reviewed" || ko "deferred main" "$OUT"
+mkdir -p "$T/state/arffornia-harness/sw3"; printf '%s\n' "$MT" > "$T/state/arffornia-harness/sw3/d1.touched"
+wh stop.sh "{\"session_id\":\"sw3\",\"cwd\":\"$W\"}"
+printf '%s' "$OUT" | grep -q 'deferred to the orchestrator: ops/regles' && ok "root Stop lists the deferred review to the orchestrator" || ko "deferred root" "$OUT"
+RM record --level low --counts "Findings: 0 · risk: low" >/dev/null
+sm="$(RM summary)"
+[ ! -f "$MH/review-deferred" ] && ! grep -q 'Not reviewed' <<<"$sm" && grep -q 'In-session review' <<<"$sm" && ok "a recorded review ends the deferral" || ko "deferral ended" "$sm"
+echo "after review" >> "$M/src/def.txt"
+sub d1; printf '%s' "$OUT" | grep -q 'arffornia:review' && ok "...and a change after it is asked again" || ko "asked after deferral" "$OUT"
+
 # ---------- process hygiene (stop.sh, subagent-stop.sh) ----------
 H="$T/hyg"; mkdir -p "$H"
 # pid ppid etimes rss_kb in_session args. 100 = claude.

@@ -50,6 +50,11 @@ check_generated() { # <abs path>
   root="$(repo_root 2>/dev/null || true)"
   [ -n "$root" ] && root="$(cd "$root" 2>/dev/null && pwd -P || printf '%s' "$root")"
   rel="$p"; [ -n "$root" ] && rel="${p#"$root"/}"
+  case "$p" in
+    */claude-harness/review-stamp|*/claude-harness/reviews.jsonl|*/claude-harness/review-deferred|*/claude-harness/review-base)
+      block "the review record is only written by review-stamp.sh; a hand-written one claims a review that did not happen." \
+        "run the arffornia:review skill, or \`review-stamp.sh defer --reason \"...\"\` when the orchestrator does the review." ;;
+  esac
   case "$rel" in
     src/generated/*)
       block "src/generated/ is datagen output (NeoForge GatherDataEvent providers)." \
@@ -150,6 +155,15 @@ is_infra_target() {
   return 1
 }
 
+# author_deferred <dir>: this subagent changed the repo and its branch's review is deferred.
+author_deferred() {
+  local root list
+  [ -n "$(json_get .agent_id)" ] || return 1
+  root="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  list="$(touched_file)" && grep -qxF "$root" "$list" 2>/dev/null || return 1
+  ( cd "$root" && deferral_file >/dev/null ) && agent_changed "$root"
+}
+
 check_segment() { # one simple command
   local seg="$1" words=() w cmd i seg_gh_repo="" seg_git=""
   # shellcheck disable=SC2206
@@ -233,6 +247,16 @@ check_segment() { # one simple command
     return 0
   fi
 
+  # Recording a review: never by the subagent that wrote the change and deferred its review.
+  case "$cmd_line" in *review-stamp*)
+    case " ${words[*]:0:3} " in *" record "*)
+      if author_deferred "$seg_dir"; then
+        block "the review of this branch is deferred to the orchestrator, and you wrote the change: a stamp from you would claim a review that did not happen." \
+          "stop and report \"not reviewed, deferred\"; the orchestrator, or a reviewer it starts, records the stamp."
+      fi ;;
+    esac ;;
+  esac
+
   # Reading secret-like files through the shell.
   case "$cmd" in
     cat|less|more|head|tail|bat|batcat|nl|strings|xxd|od|hexdump|base64|grep|rg|egrep|awk|sed|jq|yq|source|.|vim|vi|nano|view|openssl|gpg|scp|curl)
@@ -264,6 +288,7 @@ case "$tool" in
   Bash)
     cmd="$(json_get .tool_input.command)"
     [ -n "$cmd" ] || exit 0
+    cmd_line="$cmd"
     # Split on ; && || | and newlines; also look inside $( ) roughly by dropping the markers.
     segs="$(split_segments "$cmd")"
     seg_dir="$(work_dir)"

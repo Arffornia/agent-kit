@@ -390,6 +390,15 @@ is_reviewed() {
   [ "$(code_lines_between "$from" "$2" 2>/dev/null)" = 0 ]
 }
 
+# deferral_file: this branch's "review deferred to the orchestrator" record (review-stamp.sh defer),
+# or fail. It never counts as a review: is_reviewed only reads the stamp.
+deferral_file() {
+  local f
+  f="$(state_dir)/review-deferred" || return 1
+  [ -f "$f" ] && [ "$(kv_get "$f" branch)" = "$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo detached)" ] || return 1
+  printf '%s' "$f"
+}
+
 # stack_candidates: remote branches HEAD contains that are neither on the default branch nor this
 # branch itself: the likely parents of a stacked branch.
 stack_candidates() {

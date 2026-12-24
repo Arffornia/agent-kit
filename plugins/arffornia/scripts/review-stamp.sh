@@ -4,6 +4,8 @@
 #
 #   review-stamp.sh status                  what to review: full diff vs base, or delta since the last review
 #   review-stamp.sh diff [--stat]           print that diff (untracked files included)
+#   review-stamp.sh base <origin/parent>|default
+#                                           this branch is stacked: compare it to its parent branch
 #   review-stamp.sh record --level L --counts "Findings: ..." [--blocking N] [--findings FILE.json]
 #                                           stamp the current tree as reviewed (one round)
 #   review-stamp.sh label [--round N] <id> <fixed|wrong|intended|noise> [note]   (default: latest round)
@@ -37,14 +39,11 @@ case "$cmd" in
   status)
     tree="$(snapshot_tree)" || die "cannot snapshot the work tree"
     round="$(cur_round)"
-    # Same rule as the Stop gate: the stamped tree, or one that differs only in docs/lockfiles.
-    reviewed=no; stamped="$(kv_get "$ST" tree)"
-    if [ -n "$stamped" ] && { [ "$stamped" = "$tree" ] || [ "$(code_lines_between "$stamped" "$tree" 2>/dev/null)" = 0 ]; }; then
-      reviewed=yes
-    fi
+    reviewed=no; is_reviewed "$ST" "$tree" && reviewed=yes   # same rule as the Stop gate
     lines="$(code_lines_changed "$base")"
     printf 'branch=%s\nbase=%s\ntree=%s\nreviewed=%s\nround=%s\nmax_rounds=%s\ncode_lines_changed=%s\n' \
       "$branch" "$base" "$tree" "$reviewed" "$round" "${ARFFORNIA_REVIEW_MAX_ROUNDS:-3}" "$lines"
+    parent_base >/dev/null && printf 'stacked_on=%s\n' "$(kv_get "$sd/review-base" ref)"
     if [ "$round" -gt 0 ]; then
       printf 'mode=delta\nlast_snapshot=%s\nlast_counts=%s\n' "$(kv_get "$ST" commit)" "$(kv_get "$ST" counts)"
     else
@@ -55,7 +54,7 @@ case "$cmd" in
     stat=""; [ "${1:-}" = "--stat" ] && stat="--stat"
     cur="$(snapshot_commit)" || die "cannot snapshot the work tree"
     from="$base"
-    if [ "$(cur_round)" -gt 0 ] && last="$(kv_get "$ST" commit)" && [ -n "$last" ] && git cat-file -e "$last" 2>/dev/null; then
+    if [ "$(cur_round)" -gt 0 ] && last="$(kv_get "$ST" commit)" && last="$(reviewed_rev "$last")"; then
       from="$last"
     fi
     # Secret-like files (same rule as the guard: is_secret_path) never reach the transcript,
@@ -72,6 +71,29 @@ $(git diff --name-only "$from" "$cur" 2>/dev/null)
 EOF_NAMES
     # shellcheck disable=SC2086
     git --no-pager diff $stat "$from" "$cur" "$@"
+    ;;
+  base)
+    parent="${1:-}"
+    [ -n "$parent" ] || die "usage: base <origin/parent>|default"
+    if [ "$parent" = default ]; then rm -f "$sd/review-base"; echo "Compared to origin/$(default_branch) again."; exit 0; fi
+    case "$parent" in origin/*) ;; *) parent="origin/$parent" ;; esac
+    [ "$branch" != detached ] || die "not on a branch"
+    [ "$parent" != "origin/$branch" ] || die "$parent is this branch itself"
+    git show-ref --verify --quiet "refs/remotes/$parent" || die "no remote branch $parent (git fetch, or push the parent first)"
+    main="$(main_base)" || die "no common commit with origin/$(default_branch)"
+    pb="$(git merge-base HEAD "$parent" 2>/dev/null)" || die "$parent shares no commit with this branch"
+    git merge-base --is-ancestor "$pb" "$main" && die "this branch is not stacked on $parent: everything they share is already on origin/$(default_branch)"
+    # Otherwise pushing the same commits under a second name would hide them from the review.
+    [ "$pb" != "$(git rev-parse HEAD)" ] || die "$parent already contains every commit of this branch, nothing of its own is left to review"
+    pr="not checked (no GitHub access)"
+    if gh_ok; then
+      need_jq
+      slug="$(git remote get-url origin | sed -E 's#^.*github\.com[:/]+##; s#\.git$##; s#/+$##')"
+      pr="$(with_timeout 10 gh api "repos/$slug/pulls?state=all&head=${slug%%/*}:${parent#origin/}" --jq '.[0].html_url // empty' 2>/dev/null)" || die "cannot ask GitHub for the pull request of $parent; try again"
+      [ -n "$pr" ] || die "$parent has no pull request, so its commits are reviewed nowhere. Open one for it first, or keep origin/$(default_branch) as the base"
+    fi
+    printf 'branch=%s\nref=%s\ncommit=%s\npr=%s\n' "$branch" "$parent" "$pb" "$pr" > "$sd/review-base"
+    printf 'Compared to %s from now on (its pull request: %s).\n' "$parent" "$pr"
     ;;
   record)
     level="" counts="" blocking="" findings=""

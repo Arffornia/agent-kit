@@ -67,7 +67,7 @@ $GATE_BLOCK"
 # review_state: run in the repo after gate_prepare. Sets RG_LINES, RG_TREE.
 # Returns 0 = needs a review, 1 = no review needed, 2 = reviewed (stamp matches).
 review_state() {
-  local min="${ARFFORNIA_REVIEW_MIN_LINES:-10}" sf start delta stamped
+  local min="${ARFFORNIA_REVIEW_MIN_LINES:-10}" sf start delta
   [ "${ARFFORNIA_SKIP_REVIEW:-}" = "1" ] && return 1
   RG_LINES="$(code_lines_changed "$base")"
   [ "${RG_LINES:-0}" -ge "$min" ] || return 1
@@ -79,11 +79,7 @@ review_state() {
     [ "$start" = "$RG_TREE" ] && return 1
     delta="$(code_lines_between "$start" "$RG_TREE")" && [ "$delta" = 0 ] && return 1
   fi
-  # Reviewed: the stamped tree, or a tree that differs from it only in docs/lockfiles/generated files.
-  stamped="$(kv_get "$sd/review-stamp" tree)"
-  if [ -n "$stamped" ] && { [ "$stamped" = "$RG_TREE" ] || { delta="$(code_lines_between "$stamped" "$RG_TREE")" && [ "$delta" = 0 ]; }; }; then
-    return 2
-  fi
+  is_reviewed "$sd/review-stamp" "$RG_TREE" && return 2
   return 0
 }
 
@@ -92,7 +88,7 @@ review_state() {
 # is per asker (main or a subagent id), so a subagent that ignores the request does not use up
 # the main agent's.
 review_gate() {
-  local root="${1:-}" asked="$sd/review-asked${2:+-$(safe_name "$2")}" cap="${ARFFORNIA_REVIEW_MAX_ROUNDS:-3}" rc=0 st branch round blocking what where="" inside=""
+  local root="${1:-}" asked="$sd/review-asked${2:+-$(safe_name "$2")}" cap="${ARFFORNIA_REVIEW_MAX_ROUNDS:-3}" rc=0 st branch round blocking what stack where="" inside=""
   review_state || rc=$?
   [ "$rc" = 1 ] && return 0
   if [ -n "$root" ]; then
@@ -122,7 +118,12 @@ review_gate() {
   fi
   what="Run the arffornia:review skill now (in-session mode)$inside"
   [ "$round" -gt 0 ] && what="Run the arffornia:review skill now for round $((round+1))/$cap: a delta review of what changed since the last review (the skill reads the range from the stamp)$inside"
-  GATE_BLOCK="${where}Before handing back: this session changed code, the branch now differs from its base by $RG_LINES lines of code, and the current tree has no independent review. The harness rule set by the repository owner (agent-kit GOLDEN_PRINCIPLES #9, docs/HARNESS.md) is that every such change gets one before hand-back, even when the prompt did not mention it. $what. It sends fresh finder and verifier subagents over the diff (they never saw this conversation), keeps only confirmed findings and writes a review stamp. Then fix the confirmed blocking and major findings, or explain in your report why not. If the user asked for no review, they can set ARFFORNIA_SKIP_REVIEW=1."
+  stack=""
+  if ! parent_base >/dev/null; then
+    stack="$(stack_candidates | head -n 3 | tr '\n' ' ')"
+    [ -n "$stack" ] && stack=" This branch contains commits of ${stack% }, not on the default branch. If it is stacked on one of them, first run \`bash \"$SCRIPTS_DIR/review-stamp.sh\" base origin/<parent>\` so that only its own change is counted and reviewed."
+  fi
+  GATE_BLOCK="${where}Before handing back: this session changed code, the branch now differs from its base by $RG_LINES lines of code, and the current tree has no independent review.$stack The harness rule set by the repository owner (agent-kit GOLDEN_PRINCIPLES #9, docs/HARNESS.md) is that every such change gets one before hand-back, even when the prompt did not mention it. $what. It sends fresh finder and verifier subagents over the diff (they never saw this conversation), keeps only confirmed findings and writes a review stamp. Then fix the confirmed blocking and major findings, or explain in your report why not. If the user asked for no review, they can set ARFFORNIA_SKIP_REVIEW=1."
   return 0
 }
 

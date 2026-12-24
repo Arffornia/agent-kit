@@ -4,6 +4,7 @@
 # Rule: a missing tool means "do nothing quietly", never a failed hook.
 
 HOOK_INPUT=""
+# shellcheck disable=SC2034  # read by the scripts that source this file
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Read the hook's JSON input from stdin once.
@@ -327,11 +328,75 @@ default_branch() {
   printf 'main'
 }
 
-# merge base with the default branch, or HEAD when unknown.
+# with_merged <rev> <other>: <rev> once <other> is merged into it: the newer one when one contains the
+# other, else a dangling commit of their merge. A conflict keeps its markers in that tree, so the
+# resolution made on the branch still shows in a diff. Falls back to <rev> (git < 2.38).
+with_merged() {
+  local t
+  git merge-base --is-ancestor "$2" "$1" 2>/dev/null && { printf '%s' "$1"; return 0; }
+  git merge-base --is-ancestor "$1" "$2" 2>/dev/null && { printf '%s' "$2"; return 0; }
+  t="$(git merge-tree --write-tree "$1" "$2" 2>/dev/null | head -n 1 || true)"
+  if [ -n "$t" ] && git cat-file -e "$t^{tree}" 2>/dev/null; then
+    # Fixed identity and date: the same two revisions always give the same commit id.
+    GIT_AUTHOR_NAME=arffornia GIT_AUTHOR_EMAIL=harness@localhost GIT_AUTHOR_DATE="2000-01-01T00:00:00Z" \
+    GIT_COMMITTER_NAME=arffornia GIT_COMMITTER_EMAIL=harness@localhost GIT_COMMITTER_DATE="2000-01-01T00:00:00Z" \
+      git commit-tree --no-gpg-sign "$t" -p "$1" -p "$2" -m "arffornia merged base" 2>/dev/null && return 0
+  fi
+  printf '%s' "$1"
+}
+
+main_base() { git merge-base HEAD "origin/$(default_branch)" 2>/dev/null; }
+
+# parent_base: for a stacked branch (review-stamp.sh base), what HEAD already has of its parent.
+# The recorded commit stands in once the parent's remote branch is gone.
+parent_base() {
+  local f ref sha
+  f="$(state_dir)/review-base" || return 1
+  [ "$(kv_get "$f" branch)" = "$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)" ] || return 1
+  ref="$(kv_get "$f" ref)"; sha="$(kv_get "$f" commit)"
+  [ -n "$ref" ] || return 1
+  git merge-base HEAD "$ref" 2>/dev/null && return 0
+  git merge-base --is-ancestor "$sha" HEAD 2>/dev/null && printf '%s' "$sha"
+}
+
+# base_rev: what this branch's own change is compared to: the merge base with the default branch,
+# plus the parent branch's commits when the branch is stacked. HEAD when unknown.
 base_rev() {
-  local d
-  d="$(default_branch)"
-  git merge-base HEAD "origin/$d" 2>/dev/null || git rev-parse HEAD 2>/dev/null
+  local m p
+  m="$(main_base)" || { git rev-parse HEAD 2>/dev/null; return; }
+  p="$(parent_base)" || p=""
+  if [ -n "$p" ]; then with_merged "$p" "$m"; else printf '%s\n' "$m"; fi
+}
+
+# reviewed_rev <stamped snapshot commit>: that snapshot plus what the branch merged since from the
+# default branch or its parent, so a delta review holds only the branch's own changes.
+reviewed_rev() {
+  local r="$1" b
+  git cat-file -e "$r^{commit}" 2>/dev/null || return 1
+  for b in "$(main_base || true)" "$(parent_base || true)"; do
+    [ -n "$b" ] && r="$(with_merged "$r" "$b")"
+  done
+  printf '%s' "$r"
+}
+
+# is_reviewed <stamp file> <current tree>: the stamp covers this tree: the same tree, or one whose only
+# differences are docs, lockfiles, generated files and cleanly merged commits of the base.
+is_reviewed() {
+  local tree from
+  tree="$(kv_get "$1" tree)"
+  [ -n "$tree" ] || return 1
+  [ "$tree" = "$2" ] && return 0
+  from="$(reviewed_rev "$(kv_get "$1" commit)")" || from="$tree"
+  [ "$(code_lines_between "$from" "$2" 2>/dev/null)" = 0 ]
+}
+
+# stack_candidates: remote branches HEAD contains that are neither on the default branch nor this
+# branch itself: the likely parents of a stacked branch.
+stack_candidates() {
+  local own
+  own="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+  git for-each-ref --merged HEAD --no-merged "origin/$(default_branch)" --format='%(refname:short) %(objectname)' refs/remotes/origin 2>/dev/null \
+    | awk -v own="origin/$own" -v head="$(git rev-parse HEAD)" '$1 != own && $2 != head { print $1 }' || true
 }
 
 # Is there gh, and is this repo on GitHub?

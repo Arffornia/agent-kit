@@ -326,6 +326,43 @@ grep -q '^reviewed=no$' <<<"$(R2 status)" && ok "SKILL.md changes are code for t
 (cd "$T/r2" && rm -rf skills && R2 record --level high --counts "Findings: 1 (blocking 1, major 0, minor 0, pre-existing 0) · risk: high" >/dev/null)
 OUT="$(printf '{"cwd":"%s","stop_hook_active":true}' "$T/r2" | CLAUDE_PROJECT_DIR="$T/r2" bash "$S/stop.sh" 2>/dev/null)"
 printf '%s' "$OUT" | grep -q '1 blocking finding' && ok "review note reaches the agent on a stop_hook_active continuation" || ko "active note" "$OUT"
+
+# ---------- stacked branches and merged main ----------
+K="$T/stack"; git init -q --bare "$T/stack.git"; git init -q -b main "$K"
+sg() { git -C "$K" "$@" >/dev/null 2>&1; }
+lines() { local i=0; while [ "$i" -lt "$3" ]; do i=$((i+1)); echo "$2 $i"; done >> "$K/$1"; }
+RK() { (cd "$K" && bash "$S/review-stamp.sh" "$@" 2>&1); }
+own() { RK status | sed -n 's/^code_lines_changed=//p'; }
+sg config user.email t@example.invalid; sg config user.name test; sg config commit.gpgsign false
+sg remote add origin "$T/stack.git"
+lines shared.sh base 5; sg add -A; sg commit -m init; sg push origin main; sg fetch origin; sg remote set-head origin main
+sg switch -c feat/parent; lines parent.sh parent 40; sg add -A; sg commit -m parent; sg push origin feat/parent
+sg switch -c feat/child; lines child.sh child 12; sg add -A; sg commit -m child
+[ "$(own)" = 52 ] && ok "stacked: the parent counts until the base is set" || ko "stack before" "$(RK status)"
+OUT="$(printf '{"cwd":"%s"}' "$K" | CLAUDE_PROJECT_DIR="$K" bash "$S/stop.sh" 2>/dev/null)"
+printf '%s' "$OUT" | grep -q 'commits of origin/feat/parent, not on' && ok "review gate names the likely parent of a stacked branch" || ko "stack hint" "$OUT"
+sg push origin feat/child:feat/copy; sg fetch origin
+grep -q 'already contains every commit' <<<"$(RK base origin/feat/copy)" && [ "$(own)" = 52 ] && ok "stacked: a second name for the same commits is refused as a base" || ko "stack copy" "$(RK status)"
+grep -q 'is this branch itself' <<<"$(RK base origin/feat/child)" && ok "stacked: the branch itself is refused as a base" || ko "stack self"
+sg push origin main:old; sg fetch origin
+grep -q 'not stacked on' <<<"$(RK base origin/old)" && ok "stacked: a branch already on main is refused as a base" || ko "stack old"
+RK base origin/feat/parent >/dev/null
+[ "$(own)" = 12 ] && grep -q '^stacked_on=origin/feat/parent$' <<<"$(RK status)" && ! grep -q 'parent 1' <<<"$(RK diff)" && ok "stacked: only the branch's own change is counted and shown" || ko "stack base" "$(RK status)"
+RK record --level low --counts "Findings: 0 · risk: low" >/dev/null
+sg switch main; lines main.sh main 30; lines shared.sh main 1; sg add -A; sg commit -m main; sg push origin main; sg switch feat/child; sg fetch origin
+sg merge -m merge origin/main
+[ "$(own)" = 12 ] && grep -q '^reviewed=yes$' <<<"$(RK status)" && ok "merged main: other people's lines do not count and a clean merge keeps the stamp" || ko "merged main" "$(RK status)"
+lines child.sh after 3
+[ "$(RK diff | grep -c '^+[a-z]')" = 3 ] && grep -q '^reviewed=no$' <<<"$(RK status)" && ok "merged main: the delta holds only the branch's own new lines" || ko "merged delta" "$(RK diff)"
+sg add -A; sg commit -m after; RK record --level low --counts "Findings: 0 · risk: low" >/dev/null
+lines shared.sh mine 1; sg add -A; sg commit -m mine; RK record --level low --counts "Findings: 0 · risk: low" >/dev/null
+sg switch main; lines shared.sh theirs 1; sg add -A; sg commit -m theirs; sg push origin main; sg switch feat/child; sg fetch origin
+sg merge origin/main; printf 'resolved\n' > "$K/shared.sh"; sg add -A; sg commit -m resolve
+grep -q '^reviewed=no$' <<<"$(RK status)" && grep -q '^+resolved' <<<"$(RK diff)" && ok "merged main: a conflict resolution still needs a review" || ko "merged conflict" "$(RK status)"
+sg push origin :feat/parent; sg fetch --prune origin
+grep -q '^stacked_on=' <<<"$(RK status)" && ! grep -q '^+parent 1' <<<"$(RK diff)" && ok "stacked: the base survives the parent's deletion" || ko "stack pruned" "$(RK status)"
+RK base default >/dev/null; [ "$(own)" -gt 40 ] && ok "stacked: base default goes back to main" || ko "stack default" "$(RK status)"
+
 # A file symlink to a secret is blocked for Edit/Write and Read.
 printf 'k' > "$T/id_ed25519"; ln -s "$T/id_ed25519" "$T/r2/innocent.txt"
 g block Write "$(jq -nc --arg p "$T/r2/innocent.txt" '{file_path:$p}')"

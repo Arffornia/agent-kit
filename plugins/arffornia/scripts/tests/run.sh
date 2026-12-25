@@ -111,6 +111,21 @@ bi block "gh pr merge 12 --admin"
 bi block "gh api -X PUT repos/{owner}/{repo}/pulls/3/merge"
 bi allow "gh pr view 12"
 b allow "gh pr view 12"
+b block "pkill -f runClient"
+b block "cd /tmp && pkill -9 -f 'java -Xmx4G net.minecraft'; sleep 1"
+b block "pkill -KILL -f 'Xvfb :9.' || true"
+b block "sudo pkill -fi gradle"
+b block "pkill --signal TERM -u brian -f gradle"
+b block "kill \$(pgrep -f vite)"
+b block "pgrep -f vite | xargs kill"
+b allow "pkill -f '[r]unClient'"              # does not match its own command line
+b allow "pkill -f '^Xvfb :99'"
+b allow "pkill -P 4242 -f vite"
+b allow "pkill Xvfb"                           # by process name: never the shell
+b allow "pgrep -af vite"
+b allow "systemctl --user stop arf-vite"
+b allow "kill \"\$(cat /tmp/vite.pid)\""
+b allow "echo 'pkill -f vite'"
 b block "gh release create v1.0.0"
 b allow "npm ci && make check"
 git switch -q main; b block "git push"; git switch -q feat/1-test; b allow "git push"
@@ -174,6 +189,58 @@ echo more >> src/b.txt; st true
 printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && ok "stop_hook_active + changed tree: re-checked" || ko "stop re-check after change" "$OUT"
 rm FAIL; st true; [ -z "$OUT" ] && ok "stop passes once fixed" || ko "stop passes once fixed" "$OUT"
 touch FAIL; OUT="$(printf '{}' | ARFFORNIA_SKIP_CHECK=1 CLAUDE_PROJECT_DIR="$T/repo" bash "$S/stop.sh")"; [ -z "$OUT" ] && ok "ARFFORNIA_SKIP_CHECK=1 skips the gate" || ko "skip gate"; rm FAIL
+
+# ---------- dev shell and dependencies of the check gate ----------
+DV="$T/dev"; FB="$T/fakebin"; mkdir -p "$DV" "$FB"
+cat > "$FB/nix" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$NIX_LOG"
+[ "${NIX_BROKEN:-}" = 1 ] && { echo "error: no dev shell"; exit 1; }
+while [ "$1" != -c ]; do shift; done
+shift; IN_REPO_SHELL=1 exec "$@"
+EOF
+cat > "$FB/npm" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = ci ] && [ "${IN_REPO_SHELL:-}" = 1 ] && mkdir -p node_modules
+EOF
+chmod +x "$FB/nix" "$FB/npm"
+git init -q -b main "$DV"
+(
+  cd "$DV" || exit 1
+  git config user.email t@example.invalid; git config user.name test; git config commit.gpgsign false
+  printf 'check:\n\t@test -n "$(IN_REPO_SHELL)" || { echo "wrong toolchain"; exit 1; }\n\t@test ! -f package-lock.json || test -d node_modules || { echo "vite: not found"; exit 1; }\n' > Makefile
+  printf 'node_modules/\nvendor/\n' > .gitignore; git add -A; git commit -qm init
+)
+dst() { # [stop_hook_active]: stop.sh in the fixture with the fake nix
+  : > "$T/nix.log"
+  OUT="$(printf '{"cwd":"%s","stop_hook_active":%s}' "$DV" "${1:-false}" | NIX_LOG="$T/nix.log" PATH="$FB:$PATH" CLAUDE_PROJECT_DIR="$DV" bash "$S/stop.sh" 2>/dev/null)"
+}
+blocked() { printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null 2>&1; }
+echo 1 > "$DV/n"; dst
+blocked && printf '%s' "$OUT" | grep -q 'wrong toolchain' && [ ! -s "$T/nix.log" ] && ok "check gate: no flake and no declared shell runs plain make check" || ko "dev shell none" "$OUT"
+echo '{}' > "$DV/flake.nix"; dst
+! blocked && grep -q 'develop \. ' "$T/nix.log" && ok "check gate: a repo with a flake is checked in its own dev shell" || ko "dev shell flake" "$OUT $(cat "$T/nix.log")"
+echo 2 > "$DV/n"; NIX_BROKEN=1; export NIX_BROKEN; dst; unset NIX_BROKEN
+blocked && printf '%s' "$OUT" | grep -q 'did not open' && printf '%s' "$OUT" | grep -q 'wrong toolchain' && ok "check gate: a dev shell that does not open is said, and the check still decides" || ko "dev shell broken" "$OUT"
+printf 'Run `nix develop .#web -c make check`.\n' > "$DV/AGENTS.md"; dst
+! blocked && grep -q 'develop \.#web ' "$T/nix.log" && ok "check gate: AGENTS.md names another shell of the repo's flake" || ko "dev shell named" "$OUT $(cat "$T/nix.log")"
+rm "$DV/flake.nix"; printf 'Run `nix develop github:Arffornia/agent-kit#full -c make check`.\n' > "$DV/AGENTS.md"; dst
+! blocked && grep -q 'develop github:Arffornia/agent-kit#full ' "$T/nix.log" && ok "check gate: without a flake, the shell AGENTS.md declares" || ko "dev shell declared" "$OUT $(cat "$T/nix.log")"
+printf 'Run `nix develop github:someone/else -c make check`.\n' > "$DV/AGENTS.md"; dst
+blocked && [ ! -s "$T/nix.log" ] && ok "check gate: a shell from outside the organisation is never opened" || ko "dev shell foreign" "$OUT $(cat "$T/nix.log")"
+echo '{}' > "$DV/flake.nix"; printf '{"packages":{"node_modules/vite":{}}}\n' > "$DV/package-lock.json"; dst
+blocked && printf '%s' "$OUT" | grep -q 'node_modules missing' && printf '%s' "$OUT" | grep -q 'worktree-deps.sh' && ok "check gate: red without node_modules names the install command" || ko "deps hint" "$OUT"
+dst true; [ -z "$OUT" ] && ok "check gate: still missing on a hook-driven stop, no loop" || ko "deps loop" "$OUT"
+(cd / && NIX_LOG="$T/nix.log" PATH="$FB:$PATH" bash "$S/worktree-deps.sh" "$DV" >/dev/null 2>&1)
+[ -d "$DV/node_modules" ] && ok "worktree-deps installs from the lockfile inside the dev shell" || ko "worktree-deps"
+echo red > "$DV/node_modules/x"; NIX_BROKEN=1; export NIX_BROKEN; dst true; unset NIX_BROKEN
+blocked && ! printf '%s' "$OUT" | grep -q 'node_modules missing' && ok "check gate: re-runs once the dependencies are there, and a red check still blocks" || ko "deps recheck" "$OUT"
+(cd "$DV" && git add -A && git commit -qm lock && git worktree add -q -b wt "$T/dev-wt")
+wta() { hook track.sh "$(jq -nc --arg c "$DV" --arg cmd "$1" '{session_id:"dv",cwd:$c,tool_name:"Bash",tool_input:{command:$cmd}}')"; }
+wta "git worktree add -b wt ../dev-wt main"
+ctx | grep -qF "worktree-deps.sh\" \"$T/dev/../dev-wt\"" && ok "track: a new worktree without node_modules names the install command" || ko "worktree hint" "$OUT"
+mkdir "$T/dev-wt/node_modules"; wta "git worktree add -b wt ../dev-wt main"
+[ -z "$OUT" ] && ok "track: silent when the worktree has its dependencies" || ko "worktree hint silent" "$OUT"
 
 # ---------- review gate (stop.sh) + review-stamp.sh ----------
 RS() { CLAUDE_PROJECT_DIR="$T/repo" bash "$S/review-stamp.sh" "$@"; }
@@ -274,6 +341,43 @@ grep -q '^reviewed=no$' <<<"$(R2 status)" && ok "SKILL.md changes are code for t
 (cd "$T/r2" && rm -rf skills && R2 record --level high --counts "Findings: 1 (blocking 1, major 0, minor 0, pre-existing 0) · risk: high" >/dev/null)
 OUT="$(printf '{"cwd":"%s","stop_hook_active":true}' "$T/r2" | CLAUDE_PROJECT_DIR="$T/r2" bash "$S/stop.sh" 2>/dev/null)"
 printf '%s' "$OUT" | grep -q '1 blocking finding' && ok "review note reaches the agent on a stop_hook_active continuation" || ko "active note" "$OUT"
+
+# ---------- stacked branches and merged main ----------
+K="$T/stack"; git init -q --bare "$T/stack.git"; git init -q -b main "$K"
+sg() { git -C "$K" "$@" >/dev/null 2>&1; }
+lines() { local i=0; while [ "$i" -lt "$3" ]; do i=$((i+1)); echo "$2 $i"; done >> "$K/$1"; }
+RK() { (cd "$K" && bash "$S/review-stamp.sh" "$@" 2>&1); }
+own() { RK status | sed -n 's/^code_lines_changed=//p'; }
+sg config user.email t@example.invalid; sg config user.name test; sg config commit.gpgsign false
+sg remote add origin "$T/stack.git"
+lines shared.sh base 5; sg add -A; sg commit -m init; sg push origin main; sg fetch origin; sg remote set-head origin main
+sg switch -c feat/parent; lines parent.sh parent 40; sg add -A; sg commit -m parent; sg push origin feat/parent
+sg switch -c feat/child; lines child.sh child 12; sg add -A; sg commit -m child
+[ "$(own)" = 52 ] && ok "stacked: the parent counts until the base is set" || ko "stack before" "$(RK status)"
+OUT="$(printf '{"cwd":"%s"}' "$K" | CLAUDE_PROJECT_DIR="$K" bash "$S/stop.sh" 2>/dev/null)"
+printf '%s' "$OUT" | grep -q 'commits of origin/feat/parent, not on' && ok "review gate names the likely parent of a stacked branch" || ko "stack hint" "$OUT"
+sg push origin feat/child:feat/copy; sg fetch origin
+grep -q 'already contains every commit' <<<"$(RK base origin/feat/copy)" && [ "$(own)" = 52 ] && ok "stacked: a second name for the same commits is refused as a base" || ko "stack copy" "$(RK status)"
+grep -q 'is this branch itself' <<<"$(RK base origin/feat/child)" && ok "stacked: the branch itself is refused as a base" || ko "stack self"
+sg push origin main:old; sg fetch origin
+grep -q 'not stacked on' <<<"$(RK base origin/old)" && ok "stacked: a branch already on main is refused as a base" || ko "stack old"
+RK base origin/feat/parent >/dev/null
+[ "$(own)" = 12 ] && grep -q '^stacked_on=origin/feat/parent$' <<<"$(RK status)" && ! grep -q 'parent 1' <<<"$(RK diff)" && ok "stacked: only the branch's own change is counted and shown" || ko "stack base" "$(RK status)"
+RK record --level low --counts "Findings: 0 · risk: low" >/dev/null
+sg switch main; lines main.sh main 30; lines shared.sh main 1; sg add -A; sg commit -m main; sg push origin main; sg switch feat/child; sg fetch origin
+sg merge -m merge origin/main
+[ "$(own)" = 12 ] && grep -q '^reviewed=yes$' <<<"$(RK status)" && ok "merged main: other people's lines do not count and a clean merge keeps the stamp" || ko "merged main" "$(RK status)"
+lines child.sh after 3
+[ "$(RK diff | grep -c '^+[a-z]')" = 3 ] && grep -q '^reviewed=no$' <<<"$(RK status)" && ok "merged main: the delta holds only the branch's own new lines" || ko "merged delta" "$(RK diff)"
+sg add -A; sg commit -m after; RK record --level low --counts "Findings: 0 · risk: low" >/dev/null
+lines shared.sh mine 1; sg add -A; sg commit -m mine; RK record --level low --counts "Findings: 0 · risk: low" >/dev/null
+sg switch main; lines shared.sh theirs 1; sg add -A; sg commit -m theirs; sg push origin main; sg switch feat/child; sg fetch origin
+sg merge origin/main; printf 'resolved\n' > "$K/shared.sh"; sg add -A; sg commit -m resolve
+grep -q '^reviewed=no$' <<<"$(RK status)" && grep -q '^+resolved' <<<"$(RK diff)" && ok "merged main: a conflict resolution still needs a review" || ko "merged conflict" "$(RK status)"
+sg push origin :feat/parent; sg fetch --prune origin
+grep -q '^stacked_on=' <<<"$(RK status)" && ! grep -q '^+parent 1' <<<"$(RK diff)" && ok "stacked: the base survives the parent's deletion" || ko "stack pruned" "$(RK status)"
+RK base default >/dev/null; [ "$(own)" -gt 40 ] && ok "stacked: base default goes back to main" || ko "stack default" "$(RK status)"
+
 # A file symlink to a secret is blocked for Edit/Write and Read.
 printf 'k' > "$T/id_ed25519"; ln -s "$T/id_ed25519" "$T/r2/innocent.txt"
 g block Write "$(jq -nc --arg p "$T/r2/innocent.txt" '{file_path:$p}')"
@@ -422,6 +526,39 @@ mst; printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && printf '%s' "
   && ok "root Stop gates the repos the main agent touched" || ko "root main gate" "$OUT"
 mst true; [ -z "$OUT" ] && ok "root Stop: main gate asks once per tree" || ko "root main once" "$OUT"
 
+# ---------- review deferred to the orchestrator ----------
+MH="$(git -C "$M" rev-parse --absolute-git-dir)/claude-harness"
+RM() { (cd "$M" && bash "$S/review-stamp.sh" "$@" 2>&1); }
+wh guard.sh "$(wj Write "$(jq -nc --arg p "$M/src/def.txt" '{file_path:$p}')" d1)"
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "deferred $i" >> "$M/src/def.txt"; done
+wh track.sh "$(wj Write "$(jq -nc --arg p "$M/src/def.txt" '{file_path:$p}')" d1)"
+sub d1; printf '%s' "$OUT" | grep -q 'defer --reason' && ok "review gate says how to defer when the brief forbids a review" || ko "defer hint" "$OUT"
+grep -q 'must quote the rule' <<<"$(RM defer --reason no)" && [ ! -f "$MH/review-deferred" ] && ok "defer refuses an empty reason" || ko "defer reason"
+RM defer --reason 'ops/regles-agents.md: "the orchestrator reads" --> <b>' >/dev/null
+echo "one more" >> "$M/src/def.txt"
+sub d1; [ -z "$OUT" ] && ok "deferred: the subagent stops, also after a later change" || ko "deferred stop" "$OUT"
+grep -q '^reviewed=no$' <<<"$(RM status)" && grep -q '^deferred=ops/regles' <<<"$(RM status)" && ok "deferred: status still says reviewed=no" || ko "deferred status" "$(RM status)"
+sm="$(RM summary)"
+grep -q 'Not reviewed: deferred to the orchestrator' <<<"$sm" && printf '%s\n' "$sm" | sed -n 's/^<!-- arffornia-review-deferred v1 \(.*\) -->$/\1/p' | jq -e '.reason | startswith("ops/regles")' >/dev/null \
+  && ok "deferred: the PR block says no review took place, with the reason" || ko "deferred summary" "$sm"
+rec="$(jq -nc --arg c "cd $M && S=$S/review-stamp.sh; bash \"\$S\" record --level low --counts 'Findings: 0'" '{command:$c}')"
+wh guard.sh "$(wj Bash "$rec" d1)"
+[ "$RC" = 2 ] && printf '%s' "$ERR" | grep -q 'did not happen' && ok "deferred: the author cannot stamp its own change" || ko "deferred record" "rc=$RC $ERR"
+wh guard.sh "$(wj Bash "$rec" d2)"; r1=$RC; wh guard.sh "$(wj Bash "$rec")"
+[ "$r1$RC" = 00 ] && ok "deferred: the orchestrator or a fresh reviewer can stamp" || ko "deferred record others" "$r1 $RC $ERR"
+wh guard.sh "$(wj Write "$(jq -nc --arg p "$MH/review-stamp" '{file_path:$p}')" d1)"
+[ "$RC" = 2 ] && ok "guard: the review stamp cannot be written by hand" || ko "stamp by hand" "$ERR"
+wh stop.sh "{\"session_id\":\"sw2\",\"cwd\":\"$M\"}"
+printf '%s' "$OUT" | grep -q 'NOT reviewed' && ! printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && ok "deferred: the main agent is told the tree is not reviewed" || ko "deferred main" "$OUT"
+mkdir -p "$T/state/arffornia-harness/sw3"; printf '%s\n' "$MT" > "$T/state/arffornia-harness/sw3/d1.touched"
+wh stop.sh "{\"session_id\":\"sw3\",\"cwd\":\"$W\"}"
+printf '%s' "$OUT" | grep -q 'deferred to the orchestrator: ops/regles' && ok "root Stop lists the deferred review to the orchestrator" || ko "deferred root" "$OUT"
+RM record --level low --counts "Findings: 0 · risk: low" >/dev/null
+sm="$(RM summary)"
+[ ! -f "$MH/review-deferred" ] && ! grep -q 'Not reviewed' <<<"$sm" && grep -q 'In-session review' <<<"$sm" && ok "a recorded review ends the deferral" || ko "deferral ended" "$sm"
+echo "after review" >> "$M/src/def.txt"
+sub d1; printf '%s' "$OUT" | grep -q 'arffornia:review' && ok "...and a change after it is asked again" || ko "asked after deferral" "$OUT"
+
 # ---------- process hygiene (stop.sh, subagent-stop.sh) ----------
 H="$T/hyg"; mkdir -p "$H"
 # pid ppid etimes rss_kb in_session args. 100 = claude.
@@ -440,7 +577,22 @@ cat > "$H/procs" <<'EOF_P'
 112 100 900 4000 1 /bin/bash -c source ~/.env; npx -y @x/mcp
 113 112 900 4000 1 node /x/mcp/index.js
 EOF_P
-printf '#!/usr/bin/env bash\nprintf "arf-imagegen.service loaded active running image stack\\n"\n' > "$H/systemctl"; chmod +x "$H/systemctl"
+OW="$H/wt-mine"; git init -q "$OW"; OW="$(git -C "$OW" rev-parse --show-toplevel)"
+cat > "$H/systemctl" <<EOF_S
+#!/usr/bin/env bash
+case "\$*" in
+  *list-units*) for u in imagegen cwd other sibling; do echo "arf-\$u.service loaded active running x"; done ;;
+  *arf-imagegen*) echo "ExecStart={ path=/bin/bash ; argv[]=/bin/bash -c cd $OW && make images ; }" ;;
+  *arf-cwd*) echo "MainPID=900" ;;
+  *arf-other*) printf 'WorkingDirectory=/ws/wt-theirs\nMainPID=901\n' ;;
+  *arf-sibling*) echo "WorkingDirectory=$OW-018" ;;
+esac
+EOF_S
+chmod +x "$H/systemctl"
+printf '900 %s/build\n901 /ws/wt-theirs\n104 %s\n105 /ws/wt-theirs\n' "$OW" "$OW" > "$H/cwd"
+export ARFFORNIA_PROC_CWD="$H/cwd"
+hown() { mkdir -p "$T/state/arffornia-harness/$1"; printf '%s\n' "$OW" > "$T/state/arffornia-harness/$1/$2.touched"; }
+hown hy1 ag0
 hy() { # <script> <json>: run with the fixture
   local e="$T/err"; RC=0
   OUT="$(printf '%s' "$2" | CLAUDE_PID=100 ARFFORNIA_PROC_SNAPSHOT="$H/procs" ARFFORNIA_SYSTEMCTL="${3:-$T/no-systemctl}" CLAUDE_PROJECT_DIR="$W" bash "$S/$1" 2>"$e")" || RC=$?
@@ -452,15 +604,22 @@ printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null && printf '%s' "$r" |
   && printf '%s' "$r" | grep -qF 'pid 105, 120 min' && printf '%s' "$r" | grep -qF 'pid 108, 1 min, 500 MB' \
   && printf '%s' "$r" | grep -qF 'systemd user unit arf-imagegen.service' && printf '%s' "$r" | grep -qF 'Stop them or say why they must keep running' \
   && printf '%s' "$r" | grep -q 'docker compose down' && ok "Stop blocks with the session's stray processes and arf-* units" || ko "hygiene stop" "$OUT"
+printf '%s' "$r" | grep -qF 'unit arf-cwd.service' && ! printf '%s' "$r" | grep -qE 'arf-(other|sibling)' && ok "hygiene: units of other worktrees are not listed" || ko "hygiene own units" "$r"
+hy stop.sh '{"session_id":"hy0","cwd":"/","stop_hook_active":false}' "$H/systemctl"
+! printf '%s' "$OUT" | grep -q 'systemd user unit' && ok "hygiene: a session that touched no repo gets no unit" || ko "hygiene no own" "$OUT"
 ! printf '%s' "$r" | grep -qE 'pid (100|101|102|103|106|107|110|111|112|113),' && ok "hygiene skips claude, MCP servers (also behind bash <script> or bash -c wrappers), waiting tool shells, other sessions, young small processes" || ko "hygiene exclusions" "$r"
 hy stop.sh '{"session_id":"hy1","cwd":"/","stop_hook_active":true}' "$H/systemctl"
 [ -z "$OUT" ] && ok "hygiene: the same set is told once" || ko "hygiene once" "$OUT"
 printf '109 1 4000 10000 1 Xvfb :100\n' >> "$H/procs"
 hy stop.sh '{"session_id":"hy1","cwd":"/","stop_hook_active":true}' "$H/systemctl"
 printf '%s' "$OUT" | jq -r '.reason' | grep -qF 'pid 109,' && ok "hygiene: a new stray process is told again" || ko "hygiene new set" "$OUT"
-hy subagent-stop.sh '{"session_id":"hy2","agent_id":"ag1","cwd":"/","stop_hook_active":false}'
+hy subagent-stop.sh '{"session_id":"hy2","agent_id":"ag1","cwd":"/","stop_hook_active":false}' "$H/systemctl"
+[ -z "$OUT" ] && ok "SubagentStop: an agent that changed nothing gets no process list" || ko "hygiene reader" "$OUT"
+hown hy2 ag1
+hy subagent-stop.sh '{"session_id":"hy2","agent_id":"ag1","cwd":"/","stop_hook_active":false}' "$H/systemctl"
 printf '%s' "$OUT" | jq -e '.decision == null and .hookSpecificOutput.hookEventName=="SubagentStop"' >/dev/null \
-  && printf '%s' "$OUT" | jq -r '.hookSpecificOutput.additionalContext' | grep -qF 'pid 105,' && ok "SubagentStop: stray processes as non-blocking context" || ko "hygiene subagent" "$OUT"
+  && printf '%s' "$OUT" | jq -r '.hookSpecificOutput.additionalContext' | grep -qF 'pid 104,' && ok "SubagentStop: its own stray processes as non-blocking context" || ko "hygiene subagent" "$OUT"
+c="$(ctx)"; printf '%s' "$c" | grep -q 'arf-imagegen' && ! printf '%s' "$c" | grep -qE 'pid 105,|arf-(other|sibling)' && ok "SubagentStop: other agents' processes and units are not listed" || ko "hygiene subagent others" "$c"
 hy stop.sh '{"cwd":"/","stop_hook_active":false}'
 [ -z "$OUT" ] && ok "hygiene: no session id, no scan" || ko "hygiene no sid" "$OUT"
 OUT="$(printf '{"session_id":"hy3","cwd":"/"}' | ARFFORNIA_NO_PROC_CHECK=1 CLAUDE_PID=100 ARFFORNIA_PROC_SNAPSHOT="$H/procs" bash "$S/stop.sh")"
@@ -474,9 +633,10 @@ got="$(ARFFORNIA_PROC_SNAPSHOT="$H/procs.self" bash -c ". '$S/lib.sh'; . '$S/hyg
 [ "$got" = "402|150|3|Xvfb :7" ] && ok "hygiene finds claude from the hook's ancestors without CLAUDE_PID" || ko "hygiene claude fallback" "$got"
 got="$(ARFFORNIA_PROC_MIN_AGE=99999x ARFFORNIA_PROC_SNAPSHOT="$H/procs.self" bash -c ". '$S/lib.sh'; . '$S/hygiene.sh'; stray_processes s '' 500")"
 [ "$got" = "402|150|3|Xvfb :7" ] && ok "hygiene: a non-numeric threshold falls back to the default" || ko "hygiene threshold" "$got"
+hown hy5 ag2
 hy subagent-stop.sh '{"session_id":"hy5","agent_id":"ag2","cwd":"/","stop_hook_active":false}'
-printf '%s' "$OUT" | jq -r '.hookSpecificOutput.additionalContext' | grep -qF 'act only on the ones you started' \
-  && ok "SubagentStop: the list says other agents may own some" || ko "hygiene subagent ownership" "$OUT"
+printf '%s' "$OUT" | jq -r '.hookSpecificOutput.additionalContext' | grep -qF 'must still hold your full report' \
+  && ok "SubagentStop: the list asks to keep the full report" || ko "hygiene subagent ownership" "$OUT"
 if [ -r /proc/self/environ ] && command -v ps >/dev/null; then
   # Real scan: a process started with a fake session id, thresholds at 0, claude pid that is not
   # its ancestor (an orphan-like process): it must be listed, quickly.

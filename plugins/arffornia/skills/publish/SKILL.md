@@ -35,7 +35,9 @@ are not optional.
    (`review-stamp.sh label`). An open blocking finding: stop, fix, review again. For a
    `security: true` change, note in the chantier card that `/code-review ultra` is available
    as an extra pass for Brian. Publishing without a review happens only when Brian asks for
-   it, and the PR says so.
+   it, or when `status` prints `deferred=…` (the orchestrator reviews). The PR then says so: the
+   `summary` block of step 7 opens with "Not reviewed: deferred to the orchestrator". Keep it
+   first and verbatim. Such a PR is not merged before a stamp.
 7. **Body.** Fill `.github/pull_request_template.md` (details:
    [references/pr-body.md](references/pr-body.md)): What, Why with `Closes #<n>` (from
    `$ARGUMENTS` or the branch name), How it was tested with real output, Risk & revert,

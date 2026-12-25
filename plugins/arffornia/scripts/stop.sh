@@ -10,7 +10,7 @@
 # A session started outside a repo (the multi-repo root) gates the repos the main agent touched,
 # then lists once the repos subagents touched that still have no review for their current tree.
 #  4. Process hygiene (hygiene.sh): processes this session left running (> 5 min or > 300 MB) and
-#     running arf-* user units block once per set, with "stop them or say why".
+#     running arf-* user units of this session's own worktrees block once per set, with "stop them or say why".
 # Reminders fire once per change set. Loop safety: with stop_hook_active=true the reminders are
 # skipped, the check gate only re-runs if the tree changed since the last failure, and the review
 # gate never asks twice for the same tree.
@@ -19,7 +19,7 @@ set -euo pipefail
 . "$(dirname "$0")/gates.sh"
 . "$(dirname "$0")/hygiene.sh"
 read_input
-hygiene_check main
+hygiene_check main "$( { repo_root || true; [ -z "$(json_get .session_id)" ] || cat "$(dirname "$(touched_file main)")"/*.touched 2>/dev/null || true; } | sort -u)"
 sd="" base="" porcelain=""   # set by gate_prepare (gates.sh)
 
 block_with() { # <reason> (the hygiene list, when any, rides along)
@@ -48,7 +48,7 @@ main_list="$(touched_file main 2>/dev/null || true)"
 
 # Subagent repos with code changes and no review stamp for their current tree, told once per set.
 subagent_summary() { # [root gated by the caller]
-  local skip="${1:-}" dir all r rc pending="" k
+  local skip="${1:-}" dir all r rc deferral pending="" k
   [ -n "$main_list" ] || return 0
   dir="$(dirname "$main_list")"
   [ -d "$dir" ] || return 0
@@ -58,8 +58,9 @@ subagent_summary() { # [root gated by the caller]
     grep -qxF "$r" "$main_list" 2>/dev/null && continue   # already gated above
     gate_prepare "$r" || continue
     rc=0; review_state || rc=$?
+    deferral="$(deferral_file)" && deferral=", deferred to the orchestrator: $(kv_get "$deferral" reason)" || deferral=""
     [ "$rc" = 0 ] && pending="${pending:+$pending
-}- $r ($RG_LINES lines of code vs base, tree ${RG_TREE:0:12})"
+}- $r ($RG_LINES lines of code vs base, tree ${RG_TREE:0:12}$deferral)"
   done <<EOF_ALL
 $all
 EOF_ALL

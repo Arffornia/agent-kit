@@ -50,6 +50,11 @@ check_generated() { # <abs path>
   root="$(repo_root 2>/dev/null || true)"
   [ -n "$root" ] && root="$(cd "$root" 2>/dev/null && pwd -P || printf '%s' "$root")"
   rel="$p"; [ -n "$root" ] && rel="${p#"$root"/}"
+  case "$p" in
+    */claude-harness/review-stamp|*/claude-harness/reviews.jsonl|*/claude-harness/review-deferred|*/claude-harness/review-base)
+      block "the review record is only written by review-stamp.sh; a hand-written one claims a review that did not happen." \
+        "run the arffornia:review skill, or \`review-stamp.sh defer --reason \"...\"\` when the orchestrator does the review." ;;
+  esac
   case "$rel" in
     src/generated/*)
       block "src/generated/ is datagen output (NeoForge GatherDataEvent providers)." \
@@ -150,6 +155,45 @@ is_infra_target() {
   return 1
 }
 
+# self_match <segment>: the pattern of this `pkill -f` / `pgrep -f` also matches the command line of
+# the shell that runs it (Claude's shell carries the whole command as an argument), so the kill
+# ends the agent's own shell first. Prints the pattern when it does.
+self_match() {
+  local seg_parts=() w quote full=0 skip=1 rest="$1" pat=""
+  read -r -a seg_parts <<<"$1" || true
+  for w in "${seg_parts[@]}"; do
+    rest="${rest#*"$w"}"
+    if [ "$skip" = 1 ]; then   # up to the command name, then after an option that takes a value
+      case "$w" in pkill|pgrep|*/pkill|*/pgrep) skip=0 ;; esac
+      continue
+    fi
+    [ "$skip" = value ] && { skip=0; continue; }
+    case "$w" in
+      -P*|--parent*|-x*|--exact) return 1 ;;   # children of one pid, or the exact command line
+      --signal|-u|-U|-g|-G|-t|-s|-F) skip=value ;;
+      --full) full=1 ;;
+      --*) ;;
+      -f*|-[a-zA-Z]*f*) full=1 ;;
+      -*) ;;
+      \"*|\'*) quote="${w:0:1}"; pat="$w$rest"; pat="${pat#?}"; pat="${pat%%"$quote"*}"; break ;;
+      *) pat="$w"; break ;;
+    esac
+  done
+  [ "$full" = 1 ] && [ -n "$pat" ] || return 1
+  case "$pat" in *'$'[A-Za-z_]*|*'${'*) return 1 ;; esac   # a variable: its value is not known here
+  printf '/bin/bash -c %s' "$cmd_line" | tr '\n' ' ' | grep -qE -- "$pat" 2>/dev/null || return 1
+  printf '%s' "$pat"
+}
+
+# author_deferred <dir>: this subagent changed the repo and its branch's review is deferred.
+author_deferred() {
+  local root list
+  [ -n "$(json_get .agent_id)" ] || return 1
+  root="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  list="$(touched_file)" && grep -qxF "$root" "$list" 2>/dev/null || return 1
+  ( cd "$root" && deferral_file >/dev/null ) && agent_changed "$root"
+}
+
 check_segment() { # one simple command
   local seg="$1" words=() w cmd i seg_gh_repo="" seg_git=""
   # shellcheck disable=SC2206
@@ -233,6 +277,27 @@ check_segment() { # one simple command
     return 0
   fi
 
+  # Killing by a pattern that matches the agent's own shell.
+  case "$cmd" in pkill|pgrep)
+    local own_pattern kills=0
+    [ "$cmd" = pkill ] && kills=1
+    printf '%s' "$cmd_line" | grep -qE 'kill[^;&|]*(\$\(|`)[[:space:]]*pgrep|pgrep[^;&]*\|[^;&]*xargs[^;&]*kill' && kills=1
+    if [ "$kills" = 1 ] && own_pattern="$(self_match "$seg")"; then
+      block "\`$cmd -f $own_pattern\` matches the command line of your own shell too (it contains this command), so it kills your shell before anything else, and it can hit other agents' processes." \
+        "stop only what you started: \`systemctl --user stop arf-<slug>\` for a systemd-run unit, or save the pid at launch (\`cmd & echo \$! > <file>.pid\`) and \`kill \"\$(cat <file>.pid)\"\`. Lost the pid: \`pgrep -af <pattern>\`, then \`kill <pid>\`."
+    fi ;;
+  esac
+
+  # Recording a review: never by the subagent that wrote the change and deferred its review.
+  case "$cmd_line" in *review-stamp*)
+    case " ${words[*]:0:3} " in *" record "*)
+      if author_deferred "$seg_dir"; then
+        block "the review of this branch is deferred to the orchestrator, and you wrote the change: a stamp from you would claim a review that did not happen." \
+          "stop and report \"not reviewed, deferred\"; the orchestrator, or a reviewer it starts, records the stamp."
+      fi ;;
+    esac ;;
+  esac
+
   # Reading secret-like files through the shell.
   case "$cmd" in
     cat|less|more|head|tail|bat|batcat|nl|strings|xxd|od|hexdump|base64|grep|rg|egrep|awk|sed|jq|yq|source|.|vim|vi|nano|view|openssl|gpg|scp|curl)
@@ -264,6 +329,7 @@ case "$tool" in
   Bash)
     cmd="$(json_get .tool_input.command)"
     [ -n "$cmd" ] || exit 0
+    cmd_line="$cmd"
     # Split on ; && || | and newlines; also look inside $( ) roughly by dropping the markers.
     segs="$(split_segments "$cmd")"
     seg_dir="$(work_dir)"

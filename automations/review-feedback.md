@@ -27,6 +27,8 @@ or `noise`, and `/arffornia:publish` writes a block into the PR body that ends w
   running as Brian): anyone can paste a marker into a fork PR body, so other markers are ignored
   and counted as "untrusted".
 - PR outcome: merged, closed unmerged, and later `Revert "…"` commits on the default branch.
+- Code PRs merged with a `<!-- arffornia-review-deferred v1 {…} -->` marker and no review marker: the
+  orchestrator's review never came. Count them apart.
 - Code PRs merged **without** a marker (a review that did not happen, or a skipped publish step).
 - agent-kit `evals/` (format in `evals/README.md`).
 

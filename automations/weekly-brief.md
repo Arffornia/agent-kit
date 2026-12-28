@@ -14,7 +14,7 @@ stop. A call that fails counts as activity (unreadable is not empty). Local runs
 ## Goal
 Give Brian, in under three minutes of reading on Saturday morning, what needs him this weekend
 across the Arffornia repos:
-PRs ready to merge, red CI, new issues, decisions waiting. You report; you change nothing.
+PRs ready to merge, red CI, new issues, decisions waiting, what the agents cost. You report; you change nothing.
 
 ## Inputs
 Repos: Arffornia_Website, Arffornia_Launcher_V.5.2, Arffornia_Mods, Arffornia_Proxy,
@@ -29,6 +29,15 @@ gh api "repos/Arffornia/$R/issues?state=open&since=$SINCE&per_page=100"   # skip
 gh api "repos/Arffornia/$R/actions/runs?branch=main&per_page=5"
 gh api "repos/Arffornia/$R/issues?labels=needs-decision&state=open"
 ```
+
+What the agents cost over the last 7 days, from the local transcripts (skip it, and say so under "Could not read",
+when the machine has none, for example in a cloud run):
+```bash
+python3 plugins/arffornia/scripts/cost-report.py
+```
+Compare the review share and the share of agents over 50 turns with the starting values and targets in
+`docs/HARNESS.md` ("Do these rules work?"). From the re-check date on, name each rule whose number did not
+move and propose to delete it.
 
 ## Bookmark
 Read the footer of your previous report (`<!-- bookmark:weekly-brief {"since":"..."} -->`) if the
@@ -67,6 +76,7 @@ Decisions waiting (n)
 - https://github.com/Arffornia/<repo>/issues/<n> — <title> · <age>d
 Stale PRs (n)
 - ...
+Agent cost, 7 days: reviews <r>% (was 29%) · agents over 50 turns <l>% (was 56%) · most expensive: <agent description>, <turns> turns
 Could not read
 - <repo or endpoint>: <error>   (or "none")
 
@@ -80,7 +90,7 @@ agent:weekly-brief run:<date> turns:<n> duration:<m>
 ## Lethal trifecta
 | Leg | This agent |
 |---|---|
-| Private data | None: public repos and their public metadata only. |
+| Private data | Little: public repos and their metadata, plus the cost totals and agent descriptions of the local transcripts. |
 | Untrusted content | Yes: issue/PR titles and bodies written by anyone. |
 | External output | No: the report goes to Brian only; no GitHub write, no web. |
-| Cut | External output. Keep it cut: never add a "post the brief to Discord/issue" step to this agent. |
+| Cut | External output. Keep it cut, the cost lines are private: never add a "post the brief to Discord/issue" step to this agent. |

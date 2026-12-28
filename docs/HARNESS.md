@@ -102,7 +102,7 @@ session found it") is recorded by `guard.sh` before the first change to each rep
 write detection is a heuristic that errs towards recording: a false hit only costs a cached gate
 run on an unchanged tree.
 
-`plugins/arffornia/scripts/tests/run.sh` exercises every script in a throwaway repo (242 cases),
+`plugins/arffornia/scripts/tests/run.sh` exercises every script in a throwaway repo (293 cases),
 and `tests/portability.sh` rejects bash 4 and GNU-only constructs. The kit's CI runs both on
 Linux x86_64, Linux arm64 and macOS arm64 with the system `/bin/bash` 3.2.
 
@@ -272,6 +272,23 @@ default `~/agent-playbook`); when that README is absent, the card goes to
 proposal when in doubt, and at most one full card per run (how ours works, how the best do it,
 what is ahead of the curve, what we could do next, glossary, sources), written only after the
 main task is done.
+
+### Do these rules work?
+
+Each rule below was added on 2026-12-28 to move one number. `plugins/arffornia/scripts/cost-report.py` prints the
+first two, and the weekly brief repeats them. **On 2027-01-31, re-check every row on the last 7 days. A rule
+whose number did not move is deleted**, code, tests and text: models and habits change fast, and a rule that
+does nothing still costs attention.
+
+| Rule | Number it must improve | Value for 21-27 December 2026 | Re-check |
+|---|---|---|---|
+| Review by batch, one verifier for all candidates, one round (`gates.sh`, review skill) | Share of token cost spent on reviews: down | 28% (29% as `cost-report.py` counts it) | 2027-01-31 |
+| Wrap-up messages at 60 and 100 tool calls (`agent-length.sh`) | Share of token cost in agents over 50 turns: down | 64% with the main sessions, 56% for subagents alone (what `cost-report.py` prints) | 2027-01-31 |
+| No new agent above 70% of the 5-hour quota (`quota.sh`) | Agents cut by the usage limit: none | not measured, issue #28 describes the problem | 2027-01-31 |
+| Infra merge grant (`owner-grant.sh`) | Infra merges the owner had to do by hand after asking an agent: none | not measured, every one until now | 2027-01-31 |
+
+"Review" is found by words in the agent's type and description, so it also holds visual judges and checks run
+by general agents. Compare the number with itself, not with a bill.
 
 ## Guides and sensors: the escalation rule
 

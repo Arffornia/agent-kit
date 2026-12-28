@@ -122,6 +122,42 @@ class RiskRouter(Tmp):
         self.assertEqual((out["lines_changed"], out["overall"]), (50, "medium"))
 
 
+class CostReport(Tmp):
+    def turn(self, mid: str, model: str, day: str = "2026-12-22", **usage) -> str:
+        return json.dumps({"timestamp": f"{day}T10:00:00Z", "message": {"id": mid, "model": model, "usage": usage}}) + "\n"
+
+    def report(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, os.path.join(ROOT, "plugins/arffornia/scripts/cost-report.py"), *args],
+                              capture_output=True, text=True, env={**os.environ, "CLAUDE_CONFIG_DIR": self.d})
+
+    def test_shares_dedupe_and_period(self):
+        opus = "claude-opus-5-6"
+        base = "projects/-home-x-arffornia/s1"
+        # $2 main session; its message is copied into the subagent file and must count once.
+        main = self.turn("m1", opus, input_tokens=500_000)
+        write(self.d, f"{base}.jsonl", main)
+        # $1 review: the same message logged twice, the last line has the final output count.
+        write(self.d, f"{base}/subagents/agent-r.jsonl", main + self.turn("r1", opus, output_tokens=1) + self.turn("r1", opus, output_tokens=50_000))
+        write(self.d, f"{base}/subagents/agent-r.meta.json", '{"agentType": "arffornia:review-finder", "description": "lens"}')
+        # $5 long builder: 51 turns, 1 h cache writes at $8/M; one turn outside the period.
+        turns = "".join(self.turn(f"b{i}", opus) for i in range(50))
+        turns += self.turn("b50", opus, cache_creation_input_tokens=625_000, cache_creation={"ephemeral_1h_input_tokens": 625_000})
+        write(self.d, f"{base}/subagents/agent-b.jsonl", turns + self.turn("old", opus, day="2026-12-01", output_tokens=9_000_000))
+        write(self.d, f"{base}/subagents/agent-b.meta.json", '{"agentType": "general-purpose", "description": "Build it"}')
+        write(self.d, "projects/other/s2.jsonl", self.turn("x", opus, output_tokens=9_000_000))
+        r = self.report("--since", "2026-12-21", "--until", "2026-12-27")
+        self.assertIn("total: $8\n", r.stdout, r.stderr)
+        self.assertIn("reviews: 12% (1 agents)", r.stdout)
+        self.assertIn("agents over 50 turns: 62% (1 agents)", r.stdout)
+        self.assertIn("general-purpose | Build it", r.stdout)
+
+    def test_unknown_model_is_reported_not_guessed(self):
+        write(self.d, "projects/arffornia/s.jsonl", self.turn("a", "claude-next-9", output_tokens=10))
+        r = self.report("--since", "2026-12-21", "--until", "2026-12-27")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("no price for claude-next-9: 1 turns", r.stderr)
+
+
 class I18nParity(Tmp):
     def test_vue_missing_placeholder_plural(self):
         loc = "src/renderer/src/i18n/locales"

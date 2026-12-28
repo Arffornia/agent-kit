@@ -635,6 +635,19 @@ grep -q '^batch_commits=0$' <<<"$(RB status)" && grep -q 'older than the last' <
   && ok "batch-done moves forward only and keeps its counts" || ko "batch-done" "$r1 $(RB status)"
 (cd "$B" && git commit -q --allow-empty -m local); grep -q 'is not on origin/main' <<<"$(RB batch-done HEAD --counts "Findings: 0")" && ok "batch-done refuses a commit that is not on the default branch" || ko "batch-done unmerged"
 
+# ---------- agent length (agent-length.sh) ----------
+al() { # <agent or ""> [event]
+  hook agent-length.sh "$(jq -nc --arg a "$1" --arg e "${2:-PostToolUse}" '{session_id:"al",hook_event_name:$e,tool_name:"Bash"} + (if $a == "" then {tool_response:{text:"\"agent_id\":\"z\""}} else {agent_id:$a} end)')"
+}
+export ARFFORNIA_AGENT_CALLS_WARN=3 ARFFORNIA_AGENT_CALLS_MAX=5
+al w; al w; [ -z "$OUT" ] && ok "agent length: silent below the first limit" || ko "length silent" "$OUT"
+al w PostToolUseFailure; ctx | grep -q 'You have made 3 tool calls' && [ "$(printf '%s' "$OUT" | jq -r .hookSpecificOutput.hookEventName)" = PostToolUseFailure ] && [ "$RC" = 0 ] && ok "agent length: wrap-up message at the first limit, failed calls count" || ko "length warn" "$OUT"
+al w; o1="$OUT"; al w; ctx | grep -q 'Stop now' && [ -z "$o1" ] && ok "agent length: said once, then firmer at the second limit" || ko "length max" "$o1 / $OUT"
+al w; [ -z "$OUT" ] && al w2 && [ -z "$OUT" ] && ok "agent length: nothing after that, and each agent has its own count" || ko "length after" "$OUT"
+for i in 1 2 3 4; do al ""; done; [ -z "$OUT" ] && [ ! -e "$T/state/arffornia-harness/al/main.calls" ] && [ ! -e "$T/state/arffornia-harness/al/z.calls" ] && ok "agent length: the main agent is not counted" || ko "length main" "$OUT"
+unset ARFFORNIA_AGENT_CALLS_WARN ARFFORNIA_AGENT_CALLS_MAX
+printf '%0100d' 0 > "$T/state/arffornia-harness/al/d.calls"; al d; ctx | grep -q 'past the limit of 100' && ok "agent length: 60 and 100 by default" || ko "length default" "$OUT"
+
 # ---------- process hygiene (stop.sh, subagent-stop.sh) ----------
 H="$T/hyg"; mkdir -p "$H"
 # pid ppid etimes rss_kb in_session args. 100 = claude.
@@ -729,7 +742,7 @@ if [ -r /proc/self/environ ] && command -v ps >/dev/null; then
 fi
 
 # ---------- outside a repo ----------
-for s in session-start guard post-edit stop handoff issue-context prompt-signals; do
+for s in session-start guard post-edit stop handoff issue-context prompt-signals agent-length; do
   RC=0; printf '{"cwd":"/","tool_name":"Bash","tool_input":{"command":"ls"}}' | CLAUDE_PROJECT_DIR=/ bash "$S/$s.sh" >/dev/null 2>&1 || RC=$?
   [ "$RC" = 0 ] && ok "$s no-op outside a git repo" || ko "$s outside repo rc=$RC"
 done

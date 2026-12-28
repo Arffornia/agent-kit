@@ -65,7 +65,8 @@ All hooks ship with the plugin, so a repo gets them by enabling `arffornia@agent
 `.claude/settings.json` stays small. Each script is portable bash (macOS bash 3.2 and Linux),
 does nothing quietly when a tool (`git`, `jq`, `gh`, `make`) is missing or when it runs
 outside a git repo, and keeps its state in `.git/claude-harness/` (never in the work tree,
-except PROGRESS.md); the only exception is the per-session touched-repo list (`track.sh`).
+except PROGRESS.md); the only exception is the per-session state under
+`${XDG_STATE_HOME:-~/.local/state}/arffornia-harness/` (touched repos, subagent call counts).
 
 | Event | Script | Behaviour | Budget |
 |---|---|---|---|
@@ -74,6 +75,7 @@ except PROGRESS.md); the only exception is the per-session touched-repo list (`t
 | `UserPromptSubmit` | `prompt-signals.sh` | When the prompt looks like a correction of how the agent works (English or French: "no, I said…", "non, je t'ai dit…"), adds one line: address it, then record the lesson with `harness-feedback` if the harness should have prevented it | < 0.05 s |
 | `PreToolUse` (Bash, Edit, Write, NotebookEdit, Read) | `guard.sh` | Blocks force-push, push to `main`/`master` (explicit or implied), deleting remote branches, pushing tags, `git reset --hard` / `checkout .` / `clean -f` on a dirty tree, `gh pr merge` (and its `--admin` and API forms) on the infra repo, whose main Argo CD syncs to production, GraphQL merge mutations anywhere, releases / secrets / repo settings, hand edits to lockfiles and generated paths, reading or copying secret-like files, `pkill -f` (or `kill $(pgrep -f …)`) with a pattern that matches the agent's own shell, hand-written review records, and a review stamp recorded by the subagent that wrote a change whose review is deferred. Every block says why and what to do instead. From the second identical block in a session it also asks for a `harness-feedback` record | < 0.1 s |
 | `PostToolUse` (Edit, Write, MultiEdit, NotebookEdit, Bash) | `track.sh` | Records the repo root each agent changed, per session and agent (`main` or the subagent's `agent_id`), in `${XDG_STATE_HOME:-~/.local/state}/arffornia-harness/<session>/<agent>.touched`. Bash: each segment that looks like it writes (`git commit`, `sed -i`, `>`, `mv`, `make`, anything not on a read-only list), in the dir its `cd` / `git -C` names. Session dirs older than 7 days are pruned. After `git worktree add`, names the install command (`worktree-deps.sh`) when the new worktree lacks `node_modules` or `vendor` | < 0.1 s |
+| `PostToolUse`, `PostToolUseFailure` (every tool) | `agent-length.sh` | Counts the tool calls of each subagent (`<session>/<agent>.calls`, next to the touched-repo list). At `ARFFORNIA_AGENT_CALLS_WARN` (default 60): finish the step, commit, write a short handoff, plan to stop. At `ARFFORNIA_AGENT_CALLS_MAX` (default 100): stop now. Each message once per agent, never a block. A resumed agent keeps its count. The main agent is not counted | < 10 ms |
 | `PostToolUse` (Edit, Write) | `post-edit.sh` | Formats then lints only the edited file: `make fmt FILE=` / `make lint FILE=` when the Makefile recipe uses `$(FILE)`, else per-stack fallbacks if installed. Findings go back to Claude, capped at 25 lines | tool time |
 | `Stop` | `stop.sh` | 1. **Check gate**: if the branch has changes, `make check` must pass (cached per tree), run in the repo's nix dev shell (see below). 2. **Review gate**: if this session changed high-risk files (`risk.yml` rule `deep` or `security`, read from the base), the branch changes ≥ 10 lines of code, and the current tree has no review stamp, block once with "run the arffornia:review skill" (see below). Any other change passes in silence. 3. Once per change set: docs reminder and PROGRESS.md reminder | `make check` time, ~50 ms for the review gate |
 | `SubagentStop` | `subagent-stop.sh` | The same two gates (`gates.sh`) over every repo the stopping subagent touched, counting only what changed since its own first edit; the review block tells it to run the review skill with `cd <repo> &&`. Blocks with `{"decision":"block"}`, once per tree state | `make check` time |
@@ -120,7 +122,8 @@ not, because package install scripts belong inside the agent's sandbox.
 Escape hatches for humans: `ARFFORNIA_SKIP_CHECK=1` (skip the check gate),
 `ARFFORNIA_SKIP_REVIEW=1` (skip the review gate), `ARFFORNIA_REVIEW_GATE=every` (the behaviour before
 2026-12-28: every change of 10 lines is asked, 3 rounds), `ARFFORNIA_REVIEW_MIN_LINES` (default 10),
-`ARFFORNIA_REVIEW_MAX_ROUNDS` (default 1), `ARFFORNIA_REVIEW_IGNORE_REPOS` (default `ops`: notes, never reviewed), `ARFFORNIA_NO_FEEDBACK_HINTS=1`,
+`ARFFORNIA_REVIEW_MAX_ROUNDS` (default 1), `ARFFORNIA_REVIEW_IGNORE_REPOS` (default `ops`: notes, never reviewed),
+`ARFFORNIA_AGENT_CALLS_WARN` / `ARFFORNIA_AGENT_CALLS_MAX` (default 60 / 100), `ARFFORNIA_NO_FEEDBACK_HINTS=1`,
 `ARFFORNIA_NO_GH=1` (no GitHub calls), `ARFFORNIA_GH_TTL` / `ARFFORNIA_ISSUE_TTL` (cache
 lifetimes, seconds). They are read from Claude Code's environment, which the agent's own Bash
 commands cannot change.

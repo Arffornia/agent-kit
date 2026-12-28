@@ -185,6 +185,21 @@ touched_file() {
 # local_time <epoch>: HH:MM in the machine's time zone.
 local_time() { date -d "@$1" '+%H:%M' 2>/dev/null || date -r "$1" '+%H:%M' 2>/dev/null || printf 'epoch %s' "$1"; }   # portable-ok
 
+# infra_grant_file: this session's grant to merge on infra. Written by owner-grant.sh only.
+infra_grant_file() {
+  local sid
+  sid="$(json_get .session_id)"; [ -n "$sid" ] || return 1
+  printf '%s/%s/infra-merge.grant' "$(harness_state_base)" "$(safe_name "$sid")"
+}
+# infra_granted_until: end of the grant (epoch), or fail when there is none or it has expired.
+infra_granted_until() {
+  local f until
+  f="$(infra_grant_file)" || return 1
+  until="$(kv_get "$f" expires)"
+  case "$until" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$until" -gt "$(date +%s)" ] || return 1
+  printf '%s' "$until"
+}
 # record_touched <dir>: append the repo root of <dir> to this agent's touched file (deduped).
 record_touched() {
   local root f

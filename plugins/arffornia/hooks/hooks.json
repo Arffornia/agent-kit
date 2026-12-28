@@ -17,6 +17,14 @@
         ]
       }
     ],
+    "UserPromptExpansion": [
+      {
+        "matcher": "^(arffornia:)?autorise-infra$",
+        "hooks": [
+          { "type": "command", "command": "bash", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/owner-grant.sh"], "timeout": 5 }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Agent|Task|Workflow",

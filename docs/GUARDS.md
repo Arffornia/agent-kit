@@ -25,6 +25,36 @@ runs it monthly on every repo; `--strict` can gate CI once a repo is complete.
 Adopting a tool in an existing repo: add it with a baseline (today's findings frozen), fail only
 on new findings, shrink the baseline over time. Make the failure message say what to do.
 
+## The infra merge grant
+
+`guard.sh` blocks every merge on infra, because its `main` goes straight to production. The owner can open
+`gh pr merge` there, and nothing else, by typing in the session:
+
+```
+/arffornia:autorise-infra 3h      (1h to 12h)
+/arffornia:autorise-infra stop    (or the prompt: retire infra)
+```
+
+The grant holds for that session id, its subagents included, until it expires. Each merge that uses it says so.
+
+Why a command and not a sentence: `UserPromptSubmit` also fires on scheduled prompts, messages from another
+session and background agents' reports ([hooks reference](https://code.claude.com/docs/en/hooks#userpromptsubmit),
+read 2026-12-28), and its input does not say which. An agent could schedule the sentence and grant itself
+the right. `UserPromptExpansion` fires when a typed command expands. Commands in a message from another
+session arrive as plain text, and `disable-model-invocation: true` keeps the skill away from Claude, its
+subagents and scheduled tasks.
+
+| Protects against | How |
+|---|---|
+| An agent that calls the skill, schedules it or sends it to another session | Claude Code does not expand it (the Skill tool refusal was tested on 2.1.357; the other two are documented) |
+| An agent that writes the grant with Edit or Write, or names the grant, its directory, `owner-grant.sh` or the command in a Bash command that may write | `guard.sh` |
+| A grant left open | expiry, one session |
+
+**What it does not protect against**: an agent that sets out to get around it. The grant is a plain file of the
+same user. A script written to disk and then run, a path built from pieces, or `claude -p --resume` started from
+such a script, are not seen by a guard that reads command text. It is a tripwire for honest agents, like the review
+stamp. The real lock is on GitHub: branch protection on infra with a required review, or a token without merge rights.
+
 ## Gap list (2026-10-31)
 
 Measured with `guards-check.sh` on each repo's default branch. Most "missing" rows on `main`

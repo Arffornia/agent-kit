@@ -635,6 +635,39 @@ grep -q '^batch_commits=0$' <<<"$(RB status)" && grep -q 'older than the last' <
   && ok "batch-done moves forward only and keeps its counts" || ko "batch-done" "$r1 $(RB status)"
 (cd "$B" && git commit -q --allow-empty -m local); grep -q 'is not on origin/main' <<<"$(RB batch-done HEAD --counts "Findings: 0")" && ok "batch-done refuses a commit that is not on the default branch" || ko "batch-done unmerged"
 
+# ---------- infra grant (owner-grant.sh, guard.sh, prompt-signals.sh) ----------
+GF="$T/state/arffornia-harness/ig/infra-merge.grant"
+ig() { # <args> [event] [extra json]: the owner types the command
+  hook owner-grant.sh "$(jq -nc --arg a "$1" --arg e "${2:-UserPromptExpansion}" --argjson x "${3:-{\}}" '{session_id:"ig",hook_event_name:$e,expansion_type:"slash_command",command_name:"arffornia:autorise-infra",command_args:$a} + $x')"
+}
+gi() { # <expect> <command> [session] [cwd]
+  hook guard.sh "$(jq -nc --arg c "${4:-$T/infra}" --arg s "${3:-ig}" --arg cmd "$2" '{session_id:$s,tool_name:"Bash",cwd:$c,tool_input:{command:$cmd}}')"
+  local got=allow; [ "$RC" = 2 ] && got=block
+  if [ "$got" = "$1" ]; then ok "infra grant $1: $2"; else ko "infra grant $1: $2" "got $got rc=$RC $ERR"; fi
+}
+for a in "" 0h 13h 3 "3h please" "-1h"; do ig "$a"; blocked && [ ! -f "$GF" ] || ko "grant refuses '$a'" "$OUT"; done; ok "infra grant: only 1h to 12h is accepted"
+ig 3h UserPromptSubmit; [ ! -f "$GF" ] && ok "infra grant: a submitted prompt grants nothing" || ko "grant by prompt"
+ig 3h UserPromptExpansion '{"agent_id":"x"}'; blocked && [ ! -f "$GF" ] && ok "infra grant: refused inside a subagent" || ko "grant in subagent" "$OUT"
+hook prompt-signals.sh '{"session_id":"ig","prompt":"autorise infra 3h"}'; [ ! -f "$GF" ] && ctx | grep -q '/arffornia:autorise-infra 3h' && ok "infra grant: the plain sentence only points to the command" || ko "grant sentence" "$OUT"
+gi block "gh pr merge 12 --squash"
+ig 3h; ctx | grep -q 'until [0-9][0-9]:[0-9][0-9]' && ok "infra grant: recorded, with its end time" || ko "grant" "$OUT"
+gi allow "gh pr merge 12 --squash"; ctx | grep -q 'The owner allowed gh pr merge on infra' && ok "infra grant: the merge says it uses the grant" || ko "grant note" "$OUT"
+gi block "gh pr merge 12 --squash" other
+gi block "gh api -X PUT repos/TheGostsniperfr/infra/pulls/3/merge"
+gi block "gh pr merge 12 && git push origin main"
+gi block "gh release create v1 pr merge"
+printf 'expires=%s\n' "$(( $(date +%s) - 1 ))" > "$GF"; gi block "gh pr merge 12"
+ig 1h; hook prompt-signals.sh '{"session_id":"ig","prompt":"retire infra"}'; [ ! -f "$GF" ] && ok "infra grant: \"retire infra\" removes it" || ko "grant removal" "$OUT"
+ig 1h; ig stop; [ ! -f "$GF" ] && ok "infra grant: stop removes it" || ko "grant stop" "$OUT"
+gi block "echo expires=9999999999 > $GF"
+gi block "D=~/.local/state/arffornia-harness/ig; cp x \$D/y"
+gi block "jq -n '{}' | bash plugins/arffornia/scripts/owner-grant.sh"
+gi block "claude -p --resume ig '/arffornia:autorise-infra 3h'"
+gi allow "ls ~/.local/state/arffornia-harness"
+gi allow "git commit -m 'docs: explain autorise-infra'" ig "$T/repo"
+f2() { hook guard.sh "$(jq -nc --arg p "$1" '{session_id:"ig",tool_name:"Write",tool_input:{file_path:$p}}')"; }
+mkdir -p "$(dirname "$GF")"; f2 "$GF"; [ "$RC" = 2 ] && ok "infra grant: the file cannot be written by hand" || ko "grant by hand" "$ERR"
+
 # ---------- agent length (agent-length.sh) ----------
 al() { # <agent or ""> [event]
   hook agent-length.sh "$(jq -nc --arg a "$1" --arg e "${2:-PostToolUse}" '{session_id:"al",hook_event_name:$e,tool_name:"Bash"} + (if $a == "" then {tool_response:{text:"\"agent_id\":\"z\""}} else {agent_id:$a} end)')"
@@ -756,7 +789,7 @@ if [ -r /proc/self/environ ] && command -v ps >/dev/null; then
 fi
 
 # ---------- outside a repo ----------
-for s in session-start guard post-edit stop handoff issue-context prompt-signals quota agent-length; do
+for s in session-start guard post-edit stop handoff issue-context prompt-signals quota agent-length owner-grant; do
   RC=0; printf '{"cwd":"/","tool_name":"Bash","tool_input":{"command":"ls"}}' | CLAUDE_PROJECT_DIR=/ bash "$S/$s.sh" >/dev/null 2>&1 || RC=$?
   [ "$RC" = 0 ] && ok "$s no-op outside a git repo" || ko "$s outside repo rc=$RC"
 done

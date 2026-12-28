@@ -3,12 +3,23 @@
 # "stop doing X", "non, pas comme ça", "je t'ai dit") and remind the agent, once per prompt, to
 # record a durable lesson with the arffornia:harness-feedback skill. Cheap heuristic: a false
 # positive costs one line of context; the skill itself decides whether there is a harness lesson.
+# Also: the whole prompt "retire infra" removes the owner's infra grant.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 read_input
 
-[ "${ARFFORNIA_NO_FEEDBACK_HINTS:-}" = "1" ] && exit 0
 prompt="$(json_get .prompt)"
+# Removing the infra grant is safe whoever wrote the prompt. Giving it is not (owner-grant.sh says why).
+case "$prompt" in
+  "retire infra")
+    grant="$(infra_grant_file)" && rm -f "$grant"
+    emit_context UserPromptSubmit "The infra grant is removed: gh pr merge on infra is blocked in this session."
+    exit 0 ;;
+  "autorise infra "[1-9]h|"autorise infra 1"[0-2]h)
+    emit_context UserPromptSubmit "This text grants nothing: a prompt can come from a scheduled task or another session. Tell the user to type /arffornia:autorise-infra ${prompt##* } instead."
+    exit 0 ;;
+esac
+[ "${ARFFORNIA_NO_FEEDBACK_HINTS:-}" = "1" ] && exit 0
 [ -n "$prompt" ] || exit 0
 
 # Lowercase without bash 4 (${var,,}); keep it to the first 600 characters.

@@ -1,7 +1,8 @@
 # Deterministic guards
 
 Rule: whatever a tool can check, a tool checks, in `make check` (so the Stop hook enforces it in
-every agent session) and in CI. The in-session AI review looks only for what tools cannot see.
+every agent session) and in CI. The AI review (high-risk changes at the end of the task, the rest by batch on `main`: [HARNESS.md](HARNESS.md))
+looks only for what tools cannot see.
 All tools here are free and open source (CodeQL is free on public repos, which Arffornia's are).
 Generic pattern: agent-playbook `runbook/patterns/deterministic-guards.md`.
 

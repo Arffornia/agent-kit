@@ -9,7 +9,10 @@ export ARFFORNIA_NO_GH=1 GIT_CONFIG_GLOBAL=/dev/null XDG_STATE_HOME="$T/state"
 # The process hygiene check scans a fixture, never the machine running the suite.
 : > "$T/procs.none"
 export ARFFORNIA_PROC_SNAPSHOT="$T/procs.none" ARFFORNIA_SYSTEMCTL="$T/no-systemctl" ARFFORNIA_AUTOMATION_STATE="$T/auto"
-unset CLAUDE_PID
+unset CLAUDE_PID ARFFORNIA_REVIEW_MAX_ROUNDS ARFFORNIA_REVIEW_IGNORE_REPOS
+# The older review cases check the gate itself: every change asked, 3 rounds. The default policy
+# (high risk now, the rest by batch) has its own section, "review by batch".
+export ARFFORNIA_REVIEW_GATE=every
 pass=0; fail=0
 ok()  { pass=$((pass+1)); printf 'PASS %s\n' "$1"; }
 ko()  { fail=$((fail+1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '     %s\n' "$2"; }
@@ -558,6 +561,79 @@ sm="$(RM summary)"
 [ ! -f "$MH/review-deferred" ] && ! grep -q 'Not reviewed' <<<"$sm" && grep -q 'In-session review' <<<"$sm" && ok "a recorded review ends the deferral" || ko "deferral ended" "$sm"
 echo "after review" >> "$M/src/def.txt"
 sub d1; printf '%s' "$OUT" | grep -q 'arffornia:review' && ok "...and a change after it is asked again" || ko "asked after deferral" "$OUT"
+
+# ---------- review by batch (the default policy) ----------
+unset ARFFORNIA_REVIEW_GATE
+B="$T/batch"; git init -q --bare "$T/batch.git"; git init -q -b main "$B"
+(
+  cd "$B" || exit 1
+  git config user.email t@example.invalid; git config user.name test; git config commit.gpgsign false
+  git remote add origin "$T/batch.git"
+  cat > risk.yml <<'EOF_R'
+version: 1
+default: standard
+rules:
+  - name: packets
+    depth: deep
+    paths: ["net/**"]      # client input
+  - {name: tokens, depth: standard, security: true, paths: ["tok/**"]}
+escalate:
+  lines_changed: 5
+EOF_R
+  echo x > a.txt; git add -A; git commit -qm init
+  git push -q origin main 2>/dev/null; git fetch -q origin; git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+  git switch -qc feat/9-batch
+)
+BH="$(git -C "$B" rev-parse --absolute-git-dir)/claude-harness"
+RB() { (cd "$B" && bash "$S/review-stamp.sh" "$@" 2>&1); }
+sb() { rm -f "$BH/review-asked"; hook stop.sh "{\"cwd\":\"$B\",\"stop_hook_active\":false}"; }
+code() { mkdir -p "$(dirname "$B/$1")"; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do echo "code $i" >> "$B/$1"; done; }
+code src/big.txt
+sb; ! asked && [ "$RC" = 0 ] && ok "batch: a normal change is neither blocked nor asked, even above the escalation size" || ko "batch normal" "$OUT"
+st1="$(RB status)"; grep -q '^review_needed=batch$' <<<"$st1" && grep -q '^max_rounds=1$' <<<"$st1" && ok "status: review_needed=batch, one round" || ko "batch status" "$st1"
+sm="$(RB summary)"; grep -q 'Not reviewed yet: waits for the batch review' <<<"$sm" && ok "summary: the PR block says the change is not reviewed yet" || ko "batch summary" "$sm"
+printf 'default: light\nrules:\n  - {name: all, depth: light, paths: ["**"]}\n' > "$B/risk.yml"; code net/Packet.txt
+sb; blocked && printf '%s' "$OUT" | grep -q 'net/Packet.txt \[packets\]' && ok "batch: a deep path blocks, by the base branch's rules, not the change's own" || ko "batch deep" "$OUT"
+grep -q '^review_needed=now$' <<<"$(RB status)" && grep -q 'Not reviewed: high-risk change' <<<"$(RB summary)" && ok "status and summary say a high-risk change is not reviewed" || ko "batch high status" "$(RB summary)"
+rm -r "$B/net"; code tok/t.txt
+sb; blocked && printf '%s' "$OUT" | grep -q 'tokens (security)' && ok "batch: a security path blocks" || ko "batch security" "$OUT"
+NP="$T/nopython"; mkdir -p "$NP"; printf '#!/bin/sh\nexit 127\n' > "$NP/python3"; chmod +x "$NP/python3"
+rm -r "$B/tok"; rm -f "$BH/review-asked"
+OUT="$(printf '{"cwd":"%s"}' "$B" | PATH="$NP:$PATH" bash "$S/stop.sh")"
+blocked && printf '%s' "$OUT" | grep -q 'treated as high risk' && ok "batch: risk.py cannot run, the gate asks" || ko "batch no python" "$OUT"
+code net/Packet.txt; RB record --level high --counts "Findings: 0 · risk: high" >/dev/null; echo fix >> "$B/net/Packet.txt"
+sb; ! blocked && printf '%s' "$OUT" | grep -q 'round cap reached (1/1' && ok "batch: one review round, then a note" || ko "batch cap" "$OUT"
+# A subagent answers for its own change only.
+bsub() { hook subagent-stop.sh "{\"session_id\":\"sb\",\"agent_id\":\"$1\",\"cwd\":\"$T\",\"stop_hook_active\":false}"; }
+bed() { # <script> <agent> <file>
+  hook "$1" "$(jq -nc --arg a "$2" --arg p "$3" --arg c "$T" '{session_id:"sb",agent_id:$a,cwd:$c,tool_name:"Write",tool_input:{file_path:$p}}')"
+}
+rm -f "$BH/review-stamp"
+bed guard.sh b1 "$B/src/own.txt"; code src/own.txt; bed track.sh b1 "$B/src/own.txt"
+bsub b1; [ -z "$OUT" ] && ok "batch: a subagent is not asked about high-risk files others left in the tree" || ko "batch own files" "$OUT"
+bed guard.sh b2 "$B/net/Own.txt"; code net/Own.txt; bed track.sh b2 "$B/net/Own.txt"
+bsub b2; blocked && printf '%s' "$OUT" | grep -q 'net/Own.txt' && ! printf '%s' "$OUT" | grep -q 'net/Packet.txt' && printf '%s' "$OUT" | grep -q 'changed 15 lines' \
+  && ok "batch: ...and is asked about its own, with its own line count" || ko "batch own high risk" "$OUT"
+# The notes repo (ops) is never reviewed, in either mode.
+O="$T/notes"; git init -q -b main "$O"; git -C "$O" remote add origin git@github.com:Arffornia/ops.git
+git -C "$O" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m init
+bed guard.sh o1 "$O/report.md"; echo "# report" > "$O/report.md"
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "other session $i" >> "$O/deploy_token.sh"; done; bed track.sh o1 "$O/report.md"
+export ARFFORNIA_REVIEW_GATE=every; bsub o1; o1="$OUT"
+export ARFFORNIA_REVIEW_IGNORE_REPOS=""; bsub o1; o2="$OUT"
+unset ARFFORNIA_REVIEW_IGNORE_REPOS ARFFORNIA_REVIEW_GATE
+[ -z "$o1" ] && printf '%s' "$o2" | grep -q 'arffornia:review' && ok "the ops repo is never sent to review" || ko "ops ignored" "$o1 / $o2"
+# The range not yet covered by a batch review, shared by the worktrees of the clone.
+(cd "$B" && git add -A && git commit -qm "feat: x" && git push -q origin HEAD:main 2>/dev/null; git fetch -q origin)
+first="$(git -C "$B" rev-list --max-parents=0 HEAD)"; tip="$(git -C "$B" rev-parse HEAD)"
+grep -q '^batch_last=never$' <<<"$(RB status)" && ok "status: no batch review yet" || ko "batch never" "$(RB status)"
+RB batch-done "$first" --counts "Findings: 0" >/dev/null; git -C "$B" worktree add -q -b other "$T/batch-wt" 2>/dev/null
+st1="$(cd "$T/batch-wt" && bash "$S/review-stamp.sh" status)"
+grep -q "^batch_range=$first\.\.$tip$" <<<"$st1" && grep -q '^batch_commits=1$' <<<"$st1" && ok "status: the range since the last batch review, from any worktree" || ko "batch range" "$st1"
+RB batch-done "$tip" --counts "Findings: 2" >/dev/null; r1="$(RB batch-done "$first" --counts "Findings: 0")"
+grep -q '^batch_commits=0$' <<<"$(RB status)" && grep -q 'older than the last' <<<"$r1" && git -C "$B" reflog show refs/batch-review/last | grep -q 'Findings: 2' \
+  && ok "batch-done moves forward only and keeps its counts" || ko "batch-done" "$r1 $(RB status)"
+(cd "$B" && git commit -q --allow-empty -m local); grep -q 'is not on origin/main' <<<"$(RB batch-done HEAD --counts "Findings: 0")" && ok "batch-done refuses a commit that is not on the default branch" || ko "batch-done unmerged"
 
 # ---------- process hygiene (stop.sh, subagent-stop.sh) ----------
 H="$T/hyg"; mkdir -p "$H"

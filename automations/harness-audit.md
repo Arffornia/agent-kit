@@ -38,7 +38,7 @@ not the model") and propose the smallest fixes. One issue in agent-kit summarise
 8. **Evals**: every reverted PR and every `wrong` AI finding this month has a case in `evals/`.
 9. **Portability**: `.agents/skills` sync present where Codex is used; the kit's CI (macOS bash 3.2
    job) green; no new GNU-only command in skills (`tests/portability.sh`).
-10. **Review coverage**: merged code PRs without an in-session review block; review rounds that hit
+10. **Review coverage**: high-risk PRs merged without an in-session review; commits on `main` no batch review covers (`review-stamp.sh status`); review rounds that hit
     the cap; whether Claude Code's built-in `/code-review` now offers a machine-readable result and
     REVIEW.md support (then propose making `arffornia:review` a thin wrapper, docs/HARNESS.md).
 11. **Model choices**: new Claude models or prices since last month → re-check docs/MODELS.md and

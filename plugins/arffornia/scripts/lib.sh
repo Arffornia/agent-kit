@@ -211,6 +211,12 @@ record_agent_start() {
   printf '%s\t%s\n' "$root" "$t" >> "$f" 2>/dev/null || :
   return 0
 }
+# agent_start_tree <root>: the tree this subagent found in that repo, or empty.
+agent_start_tree() {
+  local f
+  [ -n "$(json_get .agent_id)" ] && f="$(touched_file)" || return 0
+  awk -F '\t' -v r="$1" '$1 == r { print $2; exit }' "${f%.touched}.start" 2>/dev/null || true
+}
 # agent_changed <root>: the repo's tree differs from this agent's start record (true without one).
 agent_changed() {
   local f start cur
@@ -544,6 +550,55 @@ code_lines_between() {
 $out
 EOF_BETWEEN
   printf '%s' "$total"
+}
+
+# Review policy. A high-risk change (a risk.yml rule that is deep or security) is reviewed before it
+# is handed back; everything else waits for the batch review of the default branch.
+# ARFFORNIA_REVIEW_GATE=every restores a review of every change, up to 3 rounds.
+review_every_change() { [ "${ARFFORNIA_REVIEW_GATE:-}" = every ]; }
+review_max_rounds() {
+  if review_every_change; then printf '%s' "${ARFFORNIA_REVIEW_MAX_ROUNDS:-3}"; else printf '%s' "${ARFFORNIA_REVIEW_MAX_ROUNDS:-1}"; fi
+}
+
+# review_ignored_repo: repos of notes, never reviewed (names in ARFFORNIA_REVIEW_IGNORE_REPOS, default "ops").
+review_ignored_repo() {
+  local name
+  name="$(git remote get-url origin 2>/dev/null || git rev-parse --show-toplevel)"
+  name="${name%/}"; name="${name%.git}"; name="${name##*[/:]}"
+  case " ${ARFFORNIA_REVIEW_IGNORE_REPOS-ops} " in *" $name "*) return 0 ;; esac
+  return 1
+}
+
+# high_risk_files <base> <tree> [start tree]: "path [rule]" per high-risk file the branch changed, only
+# those that also changed since <start tree> when given. The rules are the base's copy, so a change cannot
+# lower its own risk. Rules that cannot be read count as high risk: fail towards asking.
+high_risk_files() {
+  local base="$1" tree="$2" start="${3:-}" files own f p code="" rules out
+  files="$(git -c core.quotePath=false diff --name-only --no-renames "$base" "$tree" 2>/dev/null)" || { echo "(the diff could not be read)"; return 0; }
+  if [ -n "$start" ] && own="$(git -c core.quotePath=false diff --name-only --no-renames "$start" "$tree" 2>/dev/null)"; then
+    files="$(LC_ALL=C comm -12 <(printf '%s\n' "$files" | LC_ALL=C sort) <(printf '%s\n' "$own" | LC_ALL=C sort))"
+  fi
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    review_exempt_path "$f" || code="$code$f
+"
+  done <<EOF_FILES
+$files
+EOF_FILES
+  [ -n "$code" ] || return 0
+  rules="$(mktemp "${TMPDIR:-/tmp}/arffornia-risk.XXXXXX")" || { echo "(no temp file for the risk rules)"; return 0; }
+  for p in risk.yml .github/risk.yml docs/agents/risk.yml; do
+    git show "$base:$p" > "$rules" 2>/dev/null && break
+    rm -f "$rules"
+  done
+  # No file at that path: risk.py uses its built-in rules.
+  if out="$(printf '%s' "$code" | python3 "$SCRIPTS_DIR/../skills/review/scripts/risk.py" --gate --risk-file "$rules" 2>&1)"; then
+    [ -z "$out" ] || printf '%s\n' "$out"
+  else
+    printf '(risk rules not readable, treated as high risk: %s)\n' "$(printf '%s' "$out" | tail -n 1 | cut -c1-160)"
+  fi
+  rm -f "$rules"
+  return 0
 }
 
 # kv_get <file> <key>: value of a `key=value` line (empty when missing).

@@ -19,6 +19,7 @@ Use the repo's `.github/pull_request_template.md` when it exists; these are the 
 - **Checklist** - tick only what is true.
 - **Review** - one line: `Reviewed by arffornia:reviewer: Findings 0 (…)` or the open
   questions. Deferred review: `Not reviewed, deferred to the orchestrator: <reason>`.
+  No high-risk path: `Not reviewed yet, waits for the batch review`.
 
 Footer: exactly the lines the session or repo requires (STANDARDS.md), nothing else.
 

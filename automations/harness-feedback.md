@@ -48,7 +48,7 @@ friction or a better way.
    `bash plugins/arffornia/scripts/tests/portability.sh`,
    `python3 plugins/arffornia/skills/harness-audit/scripts/skill_lint.py`, `python3 evals/run.py check`.
    Red: fix or drop that patch; never open a red PR.
-5. Run the in-session review on your own diff (`/arffornia:review`) and act on it.
+5. `review-stamp.sh status`: when it prints `review_needed=now`, run `/arffornia:review` on your own diff and act on it.
 6. **Skill candidates ("done twice -> skill").** Collect issues labelled `skill-candidate`, and
    pairs of issues that describe the same manual procedure or the same correction from Brian. When
    the run is local, also read `.skill-candidates.md` at the worktree root if present: the
@@ -85,7 +85,7 @@ Applied <a> · skipped <s> · not reached <r> (of <n> open issues)
 Skipped
 - https://github.com/Arffornia/agent-kit/issues/<n> — <reason>
 Checks: plugin validate ✓ · hooks <p>/<t> · portability ✓ · skill lint ✓ · evals check ✓
-Review: Findings: <N> (…) · round <r>/3
+Review: Findings: <N> (…) | not reviewed yet, waits for the batch
 agent:harness-feedback run:<date> turns:<n> duration:<m>
 ```
 

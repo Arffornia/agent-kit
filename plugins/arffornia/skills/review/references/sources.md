@@ -31,5 +31,5 @@ The pipeline follows these, checked on 2026-10-29:
   background by default, ignores REVIEW.md, no risk routing): agent-kit `docs/HARNESS.md`,
   section "Why not just require the built-in /code-review?".
 
-What we add for Arffornia: the in-session gate with a stamp per tree and a 3-round cap, routing by `risk.yml`, two verifiers of different models at high risk, a `major` tier,
+What we add for Arffornia: the in-session gate for high-risk changes with a stamp per tree and one round, a batch review of `main` for the rest, routing by `risk.yml`, one verifier for all candidates, a `major` tier,
 the "max 3 style remarks" cap, and evals of real audit findings in `evals/reviewer/`.

@@ -6,7 +6,7 @@ skills, subagents and hooks; `templates/` holds the files each repo copies; `clo
 
 The goal: an agent starts every session already knowing the repo state, what to do next and
 how to verify it; it cannot break the rules that matter; and it proves its work before a human
-sees it: a non-trivial change is reviewed by independent subagents **inside the agent's
+sees it: a high-risk change is reviewed by independent subagents **inside the agent's
 session** at the end of the task (no AI review in CI, no API key or OAuth token in GitHub).
 
 | Read | For |
@@ -86,7 +86,7 @@ lint: ; $(if $(FILE),php -l $(FILE),composer validate)
 | Guards | `PreToolUse` hook + deny rules + sandbox | No force-push, no push to `main`, no `reset --hard` on a dirty tree, no hand-edited lockfiles or generated files, no secret reads; each block says what to do instead |
 | Per-file feedback | `PostToolUse` hook | Format + lint the edited file, findings returned at once |
 | Verify gate | `Stop` + `SubagentStop` hooks | `make check` must pass before the agent or a subagent stops, in every repo it touched (cached per tree, in the repo's nix dev shell); docs and PROGRESS.md reminders |
-| End-of-task review | `Stop` hook review gate + `/arffornia:review` | The session changed code, diff ≥ 10 code lines, no review stamp for the tree → the agent runs parallel finders and independent verifiers, confirmed findings only, max 3 rounds. `review-stamp.sh defer` leaves it to the orchestrator, and the PR says "not reviewed" |
+| End-of-task review | `Stop` hook review gate + `/arffornia:review` | The session changed high-risk paths (`risk.yml`: `deep` or `security`), no review stamp for the tree → the agent runs at most 3 finders and one verifier, confirmed findings only, one round. Everything else waits for the batch review of `main` (`/arffornia:review batch`). `review-stamp.sh defer` leaves it to the orchestrator, and the PR says "not reviewed" |
 | Improvement loop | `prompt-signals.sh`, guard hint, `/arffornia:harness-feedback`, `/arffornia:learning-card` | Corrections and friction become `harness-feedback` issues with a patch; a weekly run makes the PR; state-of-the-art finds become learning cards |
 | Handoff | `PreCompact` + `SessionEnd` hooks, `templates/PROGRESS.md`, `templates/docs/exec-plans/` | State survives compaction and session ends; never auto-committed |
 | Review depth | `templates/risk.yml`, `REVIEW.md.template` | Paths → light / standard / deep + security |

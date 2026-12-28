@@ -37,8 +37,8 @@ jq . plugins/arffornia/hooks/hooks.json templates/.claude/settings.json >/dev/nu
   libraries. Existing other names (`docs`, `agent-kit`, `ops`, `.github`, `keycloak-theme-arffornia`,
   `minecraft-oauth`) stay as they are; never rename a repo. Brian creates repos; propose the name.
 - English. Conventional Commits (`feat(hooks): …`, `fix(templates): …`), one concern per PR.
-  Agents open their PRs themselves (after `make check` and the end-of-task review).
-  Agents may merge their own PRs (squash) after CI is green and an agent review found no blocking issue. Agents never tag, release, push to main directly, or change production. Commit trailers and PR footer as in the session standards.
+  Agents open their PRs themselves (after `make check`, and the review when the change is high risk).
+  Agents may merge their own PRs (squash) after CI is green; a high-risk change also needs an agent review with no open blocking finding. Agents never tag, release, push to main directly, or change production. Commit trailers and PR footer as in the session standards.
 - Read the current Claude Code docs before changing a hook, setting or plugin file
   (https://code.claude.com/docs/en/hooks, /plugins-reference, /settings, /memory); use the
   exact documented formats and validate.

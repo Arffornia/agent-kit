@@ -36,9 +36,9 @@ scheduled-task history is available; otherwise use the previous Friday 18:00 Eur
 bookmark (`since` = the time you started).
 
 ## Classify
-- **Ready to merge**: open, not draft, all required checks green, mergeable, the in-session review block in the PR body (trusted only when the PR author is `OWNER`/`MEMBER`/`COLLABORATOR`; an external PR shows "no in-session review")
-  has `blocking 0`, no unresolved "changes requested", and stacked PRs only when their base is merged.
-- **Needs a fix**: red checks, or an in-session review with blocking > 0 (or no review block on a code change), or merge conflict. Name the failing check.
+- **Ready to merge**: open, not draft, all required checks green, mergeable, the review block in the PR body (trusted only when the PR author is `OWNER`/`MEMBER`/`COLLABORATOR`; an external PR shows "no in-session review")
+  has `blocking 0` or says "Not reviewed yet: waits for the batch review" (normal for a change that is not high risk), no unresolved "changes requested", and stacked PRs only when their base is merged.
+- **Needs a fix**: red checks, or an in-session review with blocking > 0, or a block that says "Not reviewed: high-risk change", or merge conflict. Name the failing check.
 - **Red CI on main**: the latest `main` run of any workflow failed. Give the failing job and first error line.
 - **New issues** since the bookmark, with labels; flag any without `type:`/`priority:` labels.
 - **Decisions waiting**: open `needs-decision` issues, oldest first, with age in days.
@@ -56,7 +56,7 @@ bookmark (`since` = the time you started).
 Weekly brief · <YYYY-MM-DD> · since <since>
 
 Ready to merge (n)
-- https://github.com/Arffornia/<repo>/pull/<n> — <title> · <checks> · review 0 blocking
+- https://github.com/Arffornia/<repo>/pull/<n> — <title> · <checks> · review 0 blocking | waits for the batch
 Needs a fix (n)
 - https://github.com/Arffornia/<repo>/pull/<n> — <title> · <what is red / blocking finding>
 Red CI on main (n)

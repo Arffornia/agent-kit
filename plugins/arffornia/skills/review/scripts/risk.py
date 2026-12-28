@@ -3,6 +3,7 @@
 
 Usage:
   risk.py [--risk-file risk.yml] [--base origin/main] [--json] [FILE ...]
+  risk.py --gate [--risk-file risk.yml] < file-names     (Stop gate: prints only the high-risk files)
 
 Without FILE arguments, the changed files are `git diff --name-only <base>...HEAD`
 plus uncommitted and untracked files. Prints one line per file with its level and the
@@ -15,7 +16,7 @@ risk.yml, the agent-kit template shape (templates/risk.yml): ordered rules, firs
   rules:
     - {name: network-boundary, depth: deep, security: true, paths: ["**/network/**"]}
     - {name: docs, depth: light, paths: ["**/*.md"]}
-  escalate: {lines_changed: 400}       # bigger diffs are raised one level
+  escalate: {lines_changed: 400}       # a bigger low-risk diff is raised to medium, never to high
 
   depth light -> low, standard -> medium, deep -> high; `security: true` also asks for the
   security reviewer. Older shapes are still read (first match inside a level, highest wins):
@@ -31,7 +32,7 @@ or
   skip: ["**/*.lock", "public/build/**"]
 
 Without a risk.yml, built-in Arffornia defaults are used (and the output says so).
-Exit code: 0 always (it is a router, not a gate), 2 on bad usage.
+Standard library only. Exit code: 0, or 2 on bad usage or a risk.yml it cannot read.
 """
 from __future__ import annotations
 
@@ -72,11 +73,11 @@ DEFAULTS = {
 }
 
 PLAN = {
-    "high": "high: every line, trace callers, 3 finders (correctness, security, rules + tests) + "
-            "2 independent verifiers per candidate; run arffornia:security-reviewer too",
-    "medium": "medium: every line, 2 finders (correctness, rules) + 1 verifier per candidate; "
-              "check tests cover the change",
-    "low": "low: one pass, verify anything you would report; no style beyond 3 remarks",
+    "high": "high: review before handing back; every line, trace callers, at most 3 finders (correctness, "
+            "security, rules + tests) + 1 verifier for all candidates",
+    "medium": "medium: waits for the batch review of main; asked for now: 2 finders (correctness, "
+              "rules + tests) + 1 verifier for all candidates",
+    "low": "low: waits for the batch review of main; asked for now: 1 finder + 1 verifier for all candidates",
     "skip": "skip: generated or vendored only; say so and stop",
 }
 
@@ -104,48 +105,124 @@ def glob_to_re(pat: str) -> re.Pattern:
     return re.compile("^" + out + "$")
 
 
-def parse_simple_yaml(text: str) -> dict:
-    """Tiny fallback for risk.yml when PyYAML is missing: top-level keys with
-    inline lists or '- item' lists, and one nested level (levels: high: paths:)."""
-    data: dict = {}
-    stack: list[tuple[int, dict]] = [(-1, data)]
-    last_key_at: dict[int, tuple[dict, str]] = {}
+class RiskFileError(ValueError):
+    """risk.yml uses YAML outside the subset read here."""
+
+
+def strip_comment(line: str) -> str:
+    quote = ""
+    for i, c in enumerate(line):
+        if quote:
+            quote = "" if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c == "#" and (i == 0 or line[i - 1] in " \t"):
+            return line[:i].rstrip()
+    return line.rstrip()
+
+
+def split_flow(body: str) -> list[str]:
+    parts, depth, quote, cur = [], 0, "", ""
+    for c in body:
+        if quote:
+            quote = "" if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c in "[{":
+            depth += 1
+        elif c in "]}":
+            depth -= 1
+        elif c == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+            continue
+        cur += c
+    return [p.strip() for p in parts + [cur] if p.strip()]
+
+
+def open_brackets(text: str) -> int:
+    bare = re.sub(r"\"[^\"]*\"|'[^']*'", "", text)
+    return sum(bare.count(c) for c in "[{") - sum(bare.count(c) for c in "]}")
+
+
+def split_key(text: str) -> tuple[str, str] | None:
+    m = re.match(r"""("[^"]*"|'[^']*'|[^\s\[{"'#:][^:]*?)\s*:(?:\s+(.*))?$""", text)
+    return (m.group(1).strip("'\""), (m.group(2) or "").strip()) if m else None
+
+
+def parse_value(text: str):
+    if text[0] in "[{":
+        if text[-1] != {"[": "]", "{": "}"}[text[0]]:
+            raise RiskFileError(f"unclosed {text[0]}: {text[:60]}")
+        items = split_flow(text[1:-1])
+        if text[0] == "[":
+            return [parse_value(i) for i in items]
+        pairs = [split_key(i) for i in items]
+        if None in pairs:
+            raise RiskFileError(f"not a key: value list: {text[:60]}")
+        return {k: parse_value(v) if v else None for k, v in pairs}
+    if text[0] in "'\"":
+        if len(text) < 2 or text[-1] != text[0]:
+            raise RiskFileError(f"unclosed quote: {text[:60]}")
+        return text[1:-1]
+    if text[0] in "|>&*!%@`":
+        raise RiskFileError(f"quote this value: {text[:60]}")
+    return {"true": True, "false": False}.get(text.lower(), int(text) if text.isdigit() else text)
+
+
+def parse_yaml(text: str) -> dict:
+    """The YAML subset risk.yml needs (block and flow maps and lists, comments, quotes), so the
+    router runs on a bare python3. Anything else raises: a misread rule would skip a review."""
+    lines: list[tuple[int, str]] = []
+    pending = ""
+    indent = 0
     for raw in text.splitlines():
-        line = raw.split(" #", 1)[0].rstrip()
-        if not line.strip() or line.lstrip().startswith("#"):
+        line = strip_comment(raw)
+        if not line.strip() or line.strip() == "---":
             continue
-        ind = len(line) - len(line.lstrip())
-        s = line.strip()
-        while stack and stack[-1][0] >= ind:
-            stack.pop()
-        parent = stack[-1][1] if stack else data
-        if s.startswith("- "):
-            owner, key = last_key_at.get(max(k for k in last_key_at if k < ind), (None, None))
-            if owner is not None:
-                if not isinstance(owner.get(key), list):
-                    owner[key] = []
-                owner[key].append(s[2:].strip().strip("'\""))
-            continue
-        if ":" in s:
-            key, _, val = s.partition(":")
-            key, val = key.strip(), val.strip()
-            if val.startswith("[") and val.endswith("]"):
-                parent[key] = [v.strip().strip("'\"") for v in val[1:-1].split(",") if v.strip()]
-            elif val.startswith("{") and val.endswith("}"):
-                inner = {}
-                for m in re.finditer(r"(\w+):\s*(\[[^\]]*\]|\"[^\"]*\"|'[^']*'|[^,}]+)", val[1:-1]):
-                    k2, v2 = m.group(1), m.group(2).strip()
-                    if v2.startswith("["):
-                        inner[k2] = [v.strip().strip("'\"") for v in v2[1:-1].split(",") if v.strip()]
-                    else:
-                        inner[k2] = v2.strip("'\"")
-                parent[key] = inner
-            elif val:
-                parent[key] = val.strip("'\"")
+        if "\t" in line[: len(line) - len(line.lstrip())]:
+            raise RiskFileError("tab indentation")
+        if not pending:
+            indent = len(line) - len(line.lstrip())
+        pending = f"{pending} {line.strip()}".strip()
+        if open_brackets(pending) <= 0:
+            lines.append((indent, pending))
+            pending = ""
+    if pending:
+        raise RiskFileError(f"unclosed bracket: {pending[:60]}")
+
+    def block(i: int, ind: int):
+        if lines[i][1].startswith("- "):
+            seq = []
+            while i < len(lines) and lines[i][0] == ind and lines[i][1].startswith("- "):
+                item = lines[i][1][2:].strip()
+                if item[0] not in "[{'\"" and split_key(item):
+                    inner = ind + len(lines[i][1]) - len(item)
+                    lines[i] = (inner, item)
+                    v, i = block(i, inner)
+                else:
+                    v, i = parse_value(item), i + 1
+                seq.append(v)
+            return seq, i
+        out: dict = {}
+        while i < len(lines) and lines[i][0] == ind and not lines[i][1].startswith("- "):
+            kv = split_key(lines[i][1])
+            if kv is None:
+                raise RiskFileError(f"not a key: {lines[i][1][:60]}")
+            i += 1
+            if kv[1]:
+                out[kv[0]] = parse_value(kv[1])
+            elif i < len(lines) and (lines[i][0] > ind or (lines[i][0] == ind and lines[i][1].startswith("- "))):
+                out[kv[0]], i = block(i, lines[i][0])
             else:
-                parent[key] = {}
-                stack.append((ind, parent[key]))
-            last_key_at[ind] = (parent, key)
+                out[kv[0]] = None
+        return out, i
+
+    if not lines:
+        return {}
+    data, end = block(0, lines[0][0])
+    if end != len(lines) or not isinstance(data, dict):
+        raise RiskFileError(f"cannot read: {lines[min(end, len(lines) - 1)][1][:60]}")
     return data
 
 
@@ -161,13 +238,10 @@ def load_rules(path: str | None) -> tuple[dict[str, list[str]], dict[str, str], 
         if p and os.path.isfile(p):
             text = open(p, encoding="utf-8").read()
             try:
-                import yaml  # type: ignore
-                data = yaml.safe_load(text) or {}
-            except ImportError:
-                if re.search(r"^rules:", text, re.M):
-                    print("ERROR this risk.yml uses ordered rules: install PyYAML (pip install pyyaml)", file=sys.stderr)
-                    sys.exit(2)
-                data = parse_simple_yaml(text)
+                data = parse_yaml(text)
+            except RiskFileError as e:
+                print(f"ERROR cannot read {p}: {e}", file=sys.stderr)
+                sys.exit(2)
             rules: dict[str, list[str]] = {}
             why: dict[str, str] = {}
             if isinstance(data.get("rules"), list):
@@ -233,8 +307,15 @@ def main() -> int:
     ap.add_argument("--risk-file")
     ap.add_argument("--base", default="origin/main")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--gate", action="store_true")
     a = ap.parse_args()
     rules, why, source = load_rules(a.risk_file)
+    if a.gate:
+        for f in sys.stdin.read().splitlines():
+            level, rule = classify(f, rules)
+            if level == "high" or rule.endswith("(security)"):
+                print(f"{f} [{rule}]")
+        return 0
     files = a.files or changed_files(a.base)
     rows = [(f, *classify(f, rules)) for f in files]
     reviewed = [r for r in rows if r[1] != "skip"]
@@ -242,8 +323,9 @@ def main() -> int:
     security = any("(security)" in r[2] for r in rows)
     lines = changed_lines(a.base) if not a.files else 0
     escalated = False
-    if ESCALATE[0] and lines > ESCALATE[0] and overall in ("low", "medium"):
-        overall, escalated = {"low": "medium", "medium": "high"}[overall], True
+    # Never to high: size alone must not turn a normal change into one that blocks the Stop gate.
+    if ESCALATE[0] and lines > ESCALATE[0] and overall == "low":
+        overall, escalated = "medium", True
     if security and overall != "skip":
         why.setdefault(overall, "security-sensitive paths: run arffornia:security-reviewer")
     if a.json:

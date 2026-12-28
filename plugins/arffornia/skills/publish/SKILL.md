@@ -1,6 +1,6 @@
 ---
 name: publish
-description: "Publish the current branch as a pull request on an Arffornia repo after checking the branch, secrets, make check, the end-of-task review and evidence. Agents run it themselves at the end of a task (work-ticket step 10) once every check is green; Brian can also run /arffornia:publish [issue]."
+description: "Publish the current branch as a pull request on an Arffornia repo after checking the branch, secrets, make check, the review of a high-risk change and evidence. Agents run it themselves at the end of a task (work-ticket step 10) once every check is green; Brian can also run /arffornia:publish [issue]."
 argument-hint: "[issue-number]"
 ---
 
@@ -25,19 +25,21 @@ are not optional.
    Also no `.env` content, personal paths or internal hostnames. A hit you cannot explain as
    a placeholder (`${CFG_*}`, `.env.example`): stop and show the line.
 5. **Check.** `make check`; keep the last lines for the PR. Red: stop.
-6. **Review and evidence.** The final tree needs an in-session review stamp with no open
-   blocking finding, and behaviour changes need the verify evidence (test names,
-   screenshots, GameTest summary):
+6. **Review and evidence.** Behaviour changes need the verify evidence (test names, screenshots,
+   GameTest summary). The review depends on the risk:
    ```bash
-   bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-stamp.sh" status    # reviewed=yes for this tree?
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/review-stamp.sh" status    # review_needed=, reviewed=, round=
    ```
-   `reviewed=no`: run `/arffornia:review` now (in-session mode). Every finding has a label
-   (`review-stamp.sh label`). An open blocking finding: stop, fix, review again. For a
-   `security: true` change, note in the chantier card that `/code-review ultra` is available
-   as an extra pass for Brian. Publishing without a review happens only when Brian asks for
-   it, or when `status` prints `deferred=…` (the orchestrator reviews). The PR then says so: the
-   `summary` block of step 7 opens with "Not reviewed: deferred to the orchestrator". Keep it
-   first and verbatim. Such a PR is not merged before a stamp.
+   - `review_needed=batch`: publish without a review. The change waits for the batch review of `main`.
+   - `review_needed=now`: a high-risk change. `round=0`: run `/arffornia:review` now (in-session mode).
+     `round` at `max_rounds`: go on, the fixes made after the review are covered by the batch.
+     `deferred=…`: go on, the orchestrator reviews; such a PR is not merged before a stamp.
+   - Every finding of a review has a label (`review-stamp.sh label`). An open blocking finding: stop and fix.
+     For a `security: true` change, note in the chantier card that `/code-review ultra` is available as
+     an extra pass for Brian.
+
+   When no review covers the tree, the `summary` block of step 7 opens with "Not reviewed". Keep it first
+   and verbatim: the PR never claims a review that did not happen.
 7. **Body.** Fill `.github/pull_request_template.md` (details:
    [references/pr-body.md](references/pr-body.md)): What, Why with `Closes #<n>` (from
    `$ARGUMENTS` or the branch name), How it was tested with real output, Risk & revert,

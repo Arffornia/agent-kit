@@ -9,7 +9,7 @@ Arffornia specifics.
 | 1 | Propose chantiers | Agents | Card on the review stack; chantier issue in Arffornia/docs |
 | 2 | Spec + decisions with defaults (each with a plain `why`) | Agents; Brian validates or challenges | Spec page linked from the card |
 | 3 | Implement, open the PRs | Agents (`publish` skill, after `make check` and the review gate) | GitHub |
-| 4 | End-of-task review | Agents (`/arffornia:review`, Stop-hook gate) | In the session; result in the PR body |
+| 4 | Review: high-risk changes at the end of the task, the rest by batch on `main` | Agents (`/arffornia:review`, Stop-hook gate; `/arffornia:review batch` before a release or when Brian asks) | In the session; the PR body gives the result, or says "not reviewed yet" |
 | 5 | Human checks only where needed | Brian | Review stack: decisions, high-risk points, manual tests with a guide |
 | 6 | Validate the chantier | Brian | "Approve" on the review stack (mirrored as label `chantier: approved`) |
 | 7 | Merge and deploy | Orchestrator agent | `chantiers.py --merge-plan <n> --execute` in Arffornia/docs, in order |

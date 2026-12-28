@@ -1,7 +1,7 @@
 # REVIEW.md — <Repo name>
 
 How to review a change in this repo, for the in-session review (`/arffornia:review`, which the
-Stop hook asks for at the end of a task, and the `arffornia:reviewer` agent) and for humans.
+Stop hook asks for at the end of a high-risk task, the batch review of `main`, and the `arffornia:reviewer` agent) and for humans.
 Keep it short and specific to this repo. It is read from the base branch, never from the change
 under review. (Claude Code's built-in `/code-review` reads CLAUDE.md, not this file.)
 

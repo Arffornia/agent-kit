@@ -61,10 +61,6 @@ class RiskRouter(Tmp):
         self.assertEqual(out["overall"], "low")
 
     def test_template_shape_first_match_and_security(self):
-        try:
-            import yaml  # noqa: F401  (ordered rules need PyYAML; risk.py says so and exits)
-        except ImportError:
-            self.skipTest("PyYAML missing")
         write(self.d, "risk.yml", """\
             version: 1
             default: standard
@@ -84,6 +80,46 @@ class RiskRouter(Tmp):
     def test_only_skipped_files(self):
         r = run("review/scripts/risk.py", "--json", "composer.lock", cwd=self.d)
         self.assertEqual(json.loads(r.stdout)["overall"], "skip")
+
+
+    def test_template_risk_yml_needs_no_pyyaml(self):
+        write(self.d, "yaml.py", "raise ImportError('no PyYAML here')\n")
+        r = subprocess.run([sys.executable, os.path.join(SK, "review/scripts/risk.py"), "--gate", "--risk-file",
+                            os.path.join(ROOT, "templates", "risk.yml")], cwd=self.d, capture_output=True, text=True,
+                           input="k8s/app/x.yaml\nsrc/Foo.java\nREADME.md\napp/shop/Buy.php\n",
+                           env={**os.environ, "PYTHONPATH": self.d})
+        self.assertEqual(r.stdout.splitlines(), ["k8s/app/x.yaml [infra (security)]", "app/shop/Buy.php [money-and-rewards]"], r.stderr)
+
+    def test_parser_agrees_with_pyyaml(self):
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML missing")
+        sys.path.insert(0, os.path.join(SK, "review", "scripts"))
+        import risk
+        block = "a:\n- x\n- 'y # z'\nrules:\n  - name: n\n    security: true\n    paths:\n      - \"**/a\"\n      - b/*  # c\n  - {name: m, paths: [\"{x,y}\", z]}\nn: 400\n"
+        with open(os.path.join(ROOT, "templates", "risk.yml"), encoding="utf-8") as f:
+            template = f.read()
+        for text in (block, template):
+            self.assertEqual(risk.parse_yaml(text), yaml.safe_load(text))
+
+    def test_unreadable_risk_yml_fails_loudly(self):
+        write(self.d, "risk.yml", "rules: &anchor\n  - {name: x\n")
+        r = run("review/scripts/risk.py", "--json", "a.py", cwd=self.d)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("cannot read risk.yml", r.stderr)
+
+    def test_size_alone_never_raises_to_high(self):
+        write(self.d, "risk.yml", "default: standard\nrules:\n  - {name: d, depth: deep, paths: [auth/**]}\nescalate: {lines_changed: 5}\n")
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.d, check=True)
+        subprocess.run([*git, "add", "-A"], cwd=self.d, check=True)
+        subprocess.run([*git, "commit", "-qm", "a"], cwd=self.d, check=True)
+        write(self.d, "big.py", "x = 1\n" * 50)
+        subprocess.run([*git, "add", "-A"], cwd=self.d, check=True)
+        subprocess.run([*git, "commit", "-qm", "b"], cwd=self.d, check=True)
+        out = json.loads(run("review/scripts/risk.py", "--json", "--base", "HEAD~1", cwd=self.d).stdout)
+        self.assertEqual((out["lines_changed"], out["overall"]), (50, "medium"))
 
 
 class I18nParity(Tmp):

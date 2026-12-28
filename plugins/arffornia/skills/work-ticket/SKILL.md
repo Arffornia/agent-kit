@@ -35,16 +35,17 @@ someone searching history in six months. Write for all three; the same holds for
    or docs when commands, layout or behaviour changed.
 7. **Prove it.** Run the real thing for behaviour changes (`arffornia:verifier` agent:
    Playwright for the website, Playwright-Electron for the launcher, `runGameTestServer`
-   for the mod) and keep the evidence. Then run `/arffornia:review` (in-session mode: fresh
-   finder and verifier subagents, a stamp for the tree; the Stop hook asks for it anyway),
-   fix every confirmed blocking or major finding and label each finding.
+   for the mod) and keep the evidence. A high-risk change (`review-stamp.sh status`
+   prints `review_needed=now`; the Stop hook asks for it anyway): run `/arffornia:review` once,
+   fix every confirmed blocking or major finding and label each finding. Any other change waits
+   for the batch review of `main`.
 8. **Commit** with Conventional Commits, scope = component, and the session's trailers:
    `fix(proxy): add HTTP timeouts`.
 9. **Harness lessons.** If something in the harness got in the way (a misleading skill step,
    a guard that blocked a legitimate action, a missing rule), record it with
    `/arffornia:harness-feedback` before you finish.
-10. **Publish.** With every check green and the review clean, run `/arffornia:publish <n>`
-   yourself: it re-checks secrets, `make check` and the review stamp, then opens the PR. Write
+10. **Publish.** With every check green and no open blocking finding, run `/arffornia:publish <n>`
+   yourself: it re-checks secrets, `make check` and what the review status asks for, then opens the PR. Write
    the handoff (`PROGRESS.md`) if the work continues.
 
 PR body (for publish): What / Why (`Closes #<n>`) / How it was tested (commands and real

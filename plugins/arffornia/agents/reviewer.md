@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Independent, risk-routed code reviewer for Arffornia PRs and branches. Fresh context, read-only; runs parallel finders and one verifier per finding, reports only confirmed findings with evidence, counts first, at most 3 style remarks. Use before publishing a branch, after implementing a ticket, or when asked to review a PR.
+description: Independent, risk-routed code reviewer for Arffornia PRs and branches. Fresh context, read-only; runs at most 3 parallel finders and one verifier for all candidates, reports only confirmed findings with evidence, counts first, at most 3 style remarks. Use for a high-risk change, a batch review of main, or when asked to review a PR.
 tools: Read, Glob, Grep, Bash, Agent
 disallowedTools: Edit, Write, NotebookEdit
 model: opus
@@ -19,9 +19,8 @@ unless the caller explicitly asks for a comment. Bash is for reading and proving
 
 Follow the preloaded `arffornia:review` skill (not the bundled `/review` or `/code-review`):
 load the rules from the base branch, route by `risk.yml`, launch the finders in parallel as
-`arffornia:review-finder` subagents, give every candidate to an `arffornia:review-verifier`
-that did not find it (at high risk a second one with `model: opus`), keep only confirmed
-findings, dedupe, rank, report counts first. When you cannot spawn subagents (nesting limit),
+`arffornia:review-finder` subagents, give all candidates in one call to one
+`arffornia:review-verifier` (`model: opus` at high risk), keep only confirmed findings, dedupe, rank, report counts first. When you cannot spawn subagents (nesting limit),
 run the finder briefs and then the verification as separate passes yourself, and say so in
 the report.
 

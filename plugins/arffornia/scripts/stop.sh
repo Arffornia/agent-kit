@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Stop: verify, don't claim.
 #  1. Gates (gates.sh): `make check` must pass, then the review gate asks once per tree state for
-#     the arffornia:review skill when this session changed >= ARFFORNIA_REVIEW_MIN_LINES of code
-#     and the tree has no review stamp.
+#     the arffornia:review skill when this session changed high-risk files and the tree has no
+#     review stamp. Other changes wait for the batch review.
 #  2. Docs reminder: source changed on the branch but AGENTS.md / README.md / docs/ did not.
 #  3. Handoff reminder: work looks unfinished (uncommitted changes or open exec-plan items) and
 #     PROGRESS.md was not updated.
 # The gates run on the session's repo and on every other repo the main agent touched (track.sh).
 # A session started outside a repo (the multi-repo root) gates the repos the main agent touched,
-# then lists once the repos subagents touched that still have no review for their current tree.
+# then lists once the repos where subagents left a high-risk change without a review.
 #  4. Process hygiene (hygiene.sh): processes this session left running (> 5 min or > 300 MB) and
 #     running arf-* user units of this session's own worktrees block once per set, with "stop them or say why".
 # Reminders fire once per change set. Loop safety: with stop_hook_active=true the reminders are
@@ -46,7 +46,7 @@ active="$(json_get .stop_hook_active)"
 
 main_list="$(touched_file main 2>/dev/null || true)"
 
-# Subagent repos with code changes and no review stamp for their current tree, told once per set.
+# Subagent repos that need a review now and have no stamp for their current tree, told once per set.
 subagent_summary() { # [root gated by the caller]
   local skip="${1:-}" dir all r rc deferral pending="" k
   [ -n "$main_list" ] || return 0
@@ -68,7 +68,7 @@ EOF_ALL
   k="$(printf '%s' "$pending" | hash_stdin)"
   [ "$(cat "$dir/summary-told" 2>/dev/null || true)" = "$k" ] && return 0
   printf '%s\n' "$k" > "$dir/summary-told" 2>/dev/null || :
-  block_with "Subagents changed code in these repos and the current trees have no independent review:
+  block_with "Subagents changed code that needs a review before hand-back in these repos, and the current trees have none:
 $pending
 For each repo, run the arffornia:review skill from inside it (prefix every command with \`cd <repo> &&\`), or have a subagent working in that repo run it, or tell the user which repos stay unreviewed and why. This list is shown once."
 }

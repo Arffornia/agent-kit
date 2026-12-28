@@ -3,6 +3,7 @@
 # depth: light = skim, docs and wording; standard = every line, tests cover it;
 #        deep = every line, trace callers, try to break it; security = deep + threat review
 #        (input validation, authz, secrets, supply chain), never auto-approved.
+# deep and security paths are reviewed before the agent hands back; the rest waits for the batch review of main.
 version: 1
 default: standard
 
@@ -38,6 +39,6 @@ rules:
     depth: light
     paths: ["**/*.md", "docs/**", "mkdocs.yml", "architecture/**", "LICENSE*", ".editorconfig"]
 
-# Optional: a PR with more changed lines than this is raised one level (default 400).
+# Optional: a light change with more changed lines than this is read as standard. Size never makes it deep.
 escalate:
   lines_changed: 400

@@ -12,7 +12,7 @@ hooks), the templates repos copy, a cloud setup script and a Codex skills sync. 
 | `.claude-plugin/marketplace.json` | Marketplace `agent-kit`; one entry `arffornia` → `./plugins/arffornia` |
 | `plugins/arffornia/.claude-plugin/plugin.json` | Plugin manifest (no `version`: users track commits) |
 | `plugins/arffornia/hooks/hooks.json` | Hook wiring (exec form, `${CLAUDE_PLUGIN_ROOT}`), loaded automatically |
-| `plugins/arffornia/scripts/*.sh` | Hook scripts; `lib.sh` is shared; `review-stamp.sh` holds the in-session review state; `worktree-deps.sh` installs what a new worktree lacks; `tests/run.sh` is the suite, `tests/portability.sh` the bash 3.2 / BSD lint |
+| `plugins/arffornia/scripts/*.sh` | Hook scripts; `lib.sh` is shared; `review-stamp.sh` holds the in-session review state; `worktree-deps.sh` installs what a new worktree lacks; `cost-report.py` says what agents cost; `tests/run.sh` is the suite, `tests/portability.sh` the bash 3.2 / BSD lint |
 | `plugins/arffornia/skills/<name>/SKILL.md` | One folder per skill, namespaced `/arffornia:<name>` |
 | `plugins/arffornia/agents/*.md` | Subagents (`arffornia:reviewer`, …) |
 | `templates/` | AGENTS.md map, REVIEW.md, `.claude/settings.json` + `rules/`, PROGRESS.md, exec plans, GOLDEN_PRINCIPLES, QUALITY_SCORE, risk.yml, `scripts/init`, `ci/`, `guards/` |
@@ -37,14 +37,14 @@ jq . plugins/arffornia/hooks/hooks.json templates/.claude/settings.json >/dev/nu
   libraries. Existing other names (`docs`, `agent-kit`, `ops`, `.github`, `keycloak-theme-arffornia`,
   `minecraft-oauth`) stay as they are; never rename a repo. Brian creates repos; propose the name.
 - English. Conventional Commits (`feat(hooks): …`, `fix(templates): …`), one concern per PR.
-  Agents open their PRs themselves (after `make check` and the end-of-task review).
-  Agents may merge their own PRs (squash) after CI is green and an agent review found no blocking issue. Agents never tag, release, push to main directly, or change production. Commit trailers and PR footer as in the session standards.
+  Agents open their PRs themselves (after `make check`, and the review when the change is high risk).
+  Agents may merge their own PRs (squash) after CI is green; a high-risk change also needs an agent review with no open blocking finding. Agents never tag, release, push to main directly, or change production. Commit trailers and PR footer as in the session standards.
 - Read the current Claude Code docs before changing a hook, setting or plugin file
   (https://code.claude.com/docs/en/hooks, /plugins-reference, /settings, /memory); use the
   exact documented formats and validate.
 - Hook scripts: portable bash (macOS bash 3.2 + Linux), `set -euo pipefail`, guard every
   `grep` in a pipeline with `|| true`, quiet no-op when a tool is missing or outside a git repo,
-  state only under `.git/claude-harness/` (except `track.sh`'s per-session touched-repo list under `$XDG_STATE_HOME`; the review snapshots also write ordinary loose git
+  state only under `.git/claude-harness/` (except the per-session state under `$XDG_STATE_HOME/arffornia-harness/`; the review snapshots also write ordinary loose git
   objects, which `git gc` prunes). Block messages say why and what to do instead.
   Keep SessionStart, PreToolUse and SessionEnd under ~2 s. Add a case to `tests/run.sh` for
   every behaviour change.

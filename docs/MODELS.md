@@ -62,7 +62,7 @@ Read with care:
 | Main session (implementer) | Opus 5.5 · default (medium; raise with `/effort` for tricky work) | Claude Code default; leads FrontierCode and CursorBench; Boris Cherny runs Opus with thinking for everything because "you have to steer it less" | user setting |
 | `reviewer` (PR review on request) | Opus · high | Orchestrates and ranks; judgment-heavy; runs once per review | `agents/reviewer.md` |
 | `review-finder` (correctness, rules + tests, security lenses) | **Opus · high** | Recall decides what the review can ever report. Opus leads every coding row above, Deloitte's bug-catch rate, and Sonnet at high effort showed instability in exactly this multi-subagent review setup. No downgrade | `agents/review-finder.md` |
-| `review-verifier` (one claim, prove or refute) | **Sonnet · high**; at high risk a second verifier on **Opus**, both must confirm | A bounded task: read the cited lines, trace one caller, run one command. Sonnet leads Terminal-Bench 4.0 (70.6 vs 66.4) and ties on knowledge work (GDPval 1844 vs 1846) at half the price; a different model from the finder also lowers correlated blind spots. High-risk changes keep an Opus vote | `agents/review-verifier.md`, review skill |
+| `review-verifier` (all candidates of a review in one call, prove or refute each) | **Sonnet · high**; **Opus** at high risk | Bounded tasks: read the cited lines, trace one caller, run one command. Sonnet leads Terminal-Bench 4.0 (70.6 vs 66.4) and ties on knowledge work (GDPval 1844 vs 1846) at half the price; a different model from the finder also lowers correlated blind spots. High-risk changes get Opus | `agents/review-verifier.md`, review skill |
 | `security-reviewer` | Opus · max | Claude Code docs recommend `max` for vulnerability hunting; misses here are the costliest | `agents/security-reviewer.md` |
 | `test-writer` | Opus · high | Writing tests from acceptance criteria is agentic coding (FrontierCode gap 54.4 vs 52.1) and the tests are the judge of the implementation | `agents/test-writer.md` |
 | `verifier` (drive the real app, collect evidence) | Sonnet · high | Terminal and tool execution: Sonnet's best category (Terminal-Bench 4.0 70.6%); no edit rights; reports PASS/FAIL with evidence that the caller reads | `agents/verifier.md` |
@@ -133,19 +133,18 @@ record them.
 
 | Change | Agents | Estimated cost | All-Opus equivalent |
 |---|---|---|---|
-| Low risk (one combined finder, ~2 candidates) | 1 Opus finder + 2 Sonnet verifiers | **≈ $0.6** | ≈ $0.8 |
-| Standard (correctness + rules/tests finders, ~6 candidates) | 2 Opus finders + 6 Sonnet verifiers | **≈ $1.3** | ≈ $1.7 |
-| High / security (3 finders + security reviewer, ~8 candidates) | 3 Opus finders + Opus security reviewer + 8 Sonnet + 8 Opus verifiers | **≈ $3.6** | ≈ $4.1 |
-| Delta re-review (round 2-3, small fix-ups) | 1 Opus finder + 1-3 verifiers | ≈ $0.5 | ≈ $0.6 |
+| Low or medium risk | none at the end of the task; reviewed with the batch | **$0** | $0 |
+| Batch of `main` (2 finders) | 2 Opus finders + 1 Sonnet verifier | not measured yet | |
+| High / security | at most 3 Opus finders + 1 Opus verifier | not measured yet | |
 
-**Measured on this rework (2026-10-29, `total_cost_usd` from `claude -p`, API-equivalent):**
+`cost-report.py` gives the real share of reviews each week.
+
+**Measured before 2026-12-28, with one or two verifiers per candidate (2026-10-29, `total_cost_usd` from `claude -p`, API-equivalent):**
 round 1, a full high-risk review of a 2,400-code-line diff, cost **$7.19** for the four finders
 alone (the run ended before verification, a bug since fixed); round 2, a high-risk delta
-(353+/127− lines, 20 candidates, two verifiers each), cost **$14.28** end to end. So the
-estimates above hold for task-sized diffs, while a big high-risk change with many candidates
-costs several times more: the per-candidate verifier pairs dominate. Levers if that matters:
-fewer, larger tasks are not cheaper; smaller PRs are; and `review-feedback` will show whether
-the second (Opus) verifier at high risk changes outcomes.
+(353+/127− lines, 20 candidates, two verifiers each), cost **$14.28** end to end. The
+per-candidate verifier pairs dominated, and over 21-27 December reviewer agents were 28% of all token
+cost. Hence one verifier for all candidates, one round, and no review of its own for a normal change.
 
 For comparison, Anthropic's managed Code Review "generally costs $15-25" per review
 ([blog](https://claude.com/blog/code-review), 2026-03-09). On a Claude subscription these runs

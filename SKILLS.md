@@ -15,8 +15,9 @@ or page as a full URL with a one-line summary, grouped Decide / Review / Act / F
 | Skill | When to use | Invocation | Side effects |
 |---|---|---|---|
 | `work-ticket` | Work an issue to a verified, committed branch; draft issues with the label taxonomy | auto | branch, commits (local); creates an issue only when the user approves the text; stops before push |
-| `publish` | Run by agents at the end of a task (or by Brian): checks branch, secrets, `make check`, the end-of-task review stamp and evidence, then pushes and opens the PR. Never merges: only approved chantiers merge, through the merge plan | auto (side effect approved by Brian, 2026-10-31) | `git push` of the feature branch, opens the PR, adds labels |
-| `review` | End-of-task review in the session (the Stop hook asks for it) or review of a PR, branch or diff: risk-routed `review-finder` subagents, `review-verifier` per candidate, confirmed findings only, stamp per tree, max 3 rounds | auto | in-session: writes the stamp and log under `.git/claude-harness/`; PR mode: none (comments only when asked) |
+| `publish` | Run by agents at the end of a task (or by Brian): checks branch, secrets, `make check`, the review a high-risk change needs and evidence, then pushes and opens the PR. Never merges: only approved chantiers merge, through the merge plan | auto (side effect approved by Brian, 2026-10-31) | `git push` of the feature branch, opens the PR, adds labels |
+| `review` | Review of a high-risk change at the end of the task (the Stop hook asks for it), batch review of `main` for the rest, or review of a PR, branch or diff: at most 3 `review-finder` subagents, one `review-verifier` for all candidates, confirmed findings only, stamp per tree, one round | auto | in-session: writes the stamp and log under `.git/claude-harness/`; PR mode: none (comments only when asked) |
+| `autorise-infra` | Owner only: allow `gh pr merge` on infra in this session for 1 to 12 hours, or `stop` | **manual** | a hook writes the grant under `$XDG_STATE_HOME/arffornia-harness/` |
 | `mc-gametest` | Write, run and debug NeoForge GameTests in Arffornia_Mods | auto (paths: gametest, network, block entities) | test files; runs Gradle (`scripts/run_gametests.sh`) |
 | `modpack-change` | Add, upgrade or remove a mod in Arffornia_Provisioning | auto (paths: `config/*/modList.json`) | edits modList, `make indexes`; `scripts/modpack.py` is read-only |
 | `i18n-sync` | Check and fix en/fr parity (launcher, website, mod) after text changes | auto | edits lang files; `scripts/i18n_parity.py` is read-only |
@@ -48,7 +49,7 @@ or page as a full URL with a one-line summary, grouped Decide / Review / Act / F
 | Agent | Model · effort | When to use | Tools | Notes |
 |---|---|---|---|---|
 | `arffornia:review-finder` | Opus · high | One finder lens of `/arffornia:review` (spawned by the skill) | Read, Glob, Grep, Bash; no Edit/Write/Agent | returns candidates tied to changed lines, with how to confirm |
-| `arffornia:review-verifier` | Sonnet · high (a second one on Opus at high risk) | Proves or refutes one candidate (spawned by the skill) | Read, Glob, Grep, Bash; no Edit/Write/Agent | confirmed / refuted / unsure with evidence |
+| `arffornia:review-verifier` | Sonnet · high (Opus at high risk) | Proves or refutes all candidates of a review in one call (spawned by the skill) | Read, Glob, Grep, Bash; no Edit/Write/Agent | confirmed / refuted / unsure with evidence |
 | `arffornia:reviewer` | Opus · high | Independent review of a PR on request | Read, Glob, Grep, Bash, Agent; no Edit/Write | preloads `arffornia:review`; spawns finders and verifiers |
 | `arffornia:security-reviewer` | Opus · max | High-risk diffs, new surfaces, security review | Read, Glob, Grep, Bash; no Edit/Write/Agent | preloads `arffornia:threat-model`; trifecta check |
 | `arffornia:test-writer` | Opus · high | Tests from acceptance criteria, independent of the implementation | Read, Glob, Grep, Bash, Write, Edit | `isolation: worktree` on the default branch: cannot see the implementation; writes only test paths |

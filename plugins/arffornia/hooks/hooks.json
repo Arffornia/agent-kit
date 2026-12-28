@@ -1,5 +1,5 @@
 {
-  "description": "Arffornia harness: repo-state card at start, issue context and correction hints on prompts, guards before tools, format+lint after edits, touched-repo tracking, make check + in-session review gate at Stop and SubagentStop (repo resolved from each tool's target, so multi-repo root sessions are gated too), automatic PROGRESS.md handoff.",
+  "description": "Arffornia harness: repo-state card at start, issue context and correction hints on prompts, guards before tools, no new agent above the 5-hour quota limit, a wrap-up message for long subagents, format+lint after edits, touched-repo tracking, make check + in-session review gate at Stop and SubagentStop (repo resolved from each tool's target, so multi-repo root sessions are gated too), automatic PROGRESS.md handoff.",
   "hooks": {
     "SessionStart": [
       {
@@ -17,7 +17,21 @@
         ]
       }
     ],
+    "UserPromptExpansion": [
+      {
+        "matcher": "^(arffornia:)?autorise-infra$",
+        "hooks": [
+          { "type": "command", "command": "bash", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/owner-grant.sh"], "timeout": 5 }
+        ]
+      }
+    ],
     "PreToolUse": [
+      {
+        "matcher": "Agent|Task|Workflow",
+        "hooks": [
+          { "type": "command", "command": "bash", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/quota.sh"], "timeout": 5 }
+        ]
+      },
       {
         "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit|Read",
         "hooks": [
@@ -25,7 +39,19 @@
         ]
       }
     ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          { "type": "command", "command": "bash", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/agent-length.sh"], "timeout": 5 }
+        ]
+      }
+    ],
     "PostToolUse": [
+      {
+        "hooks": [
+          { "type": "command", "command": "bash", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/agent-length.sh"], "timeout": 5 }
+        ]
+      },
       {
         "matcher": "Edit|Write|MultiEdit|NotebookEdit",
         "hooks": [

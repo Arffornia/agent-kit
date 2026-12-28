@@ -2,7 +2,9 @@
 # Review state for the in-session review gate (stop.sh) and the arffornia:review skill.
 # State lives in .git/claude-harness/ of the current worktree; nothing is committed.
 #
-#   review-stamp.sh status                  what to review: full diff vs base, or delta since the last review
+#   review-stamp.sh status                  what to review: full diff vs base, or delta since the last review;
+#                                           review_needed=now|batch|no, and the range of the default branch
+#                                           no batch review covered yet
 #   review-stamp.sh diff [--stat]           print that diff (untracked files included)
 #   review-stamp.sh base <origin/parent>|default
 #                                           this branch is stacked: compare it to its parent branch
@@ -12,6 +14,8 @@
 #                                           until a review is recorded; reviewed stays "no")
 #   review-stamp.sh label [--round N] <id> <fixed|wrong|intended|noise> [note]   (default: latest round)
 #                                           what happened to a finding (feeds evals via the PR body)
+#   review-stamp.sh batch-done <commit> --counts "Findings: ..."
+#                                           the batch review covered the default branch up to <commit>
 #   review-stamp.sh summary                 Markdown block for the PR body, with a machine-readable marker
 #
 # FILE.json for --findings: [{"id":"F1","severity":"blocking|major|minor|pre-existing",
@@ -36,6 +40,17 @@ same_branch() { [ "$(kv_get "$ST" branch)" = "$branch" ]; }
 cur_round() { local r=0; same_branch && r="$(kv_get "$ST" round)"; case "$r" in ''|*[!0-9]*) r=0 ;; esac; printf '%s' "$r"; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# A plain ref: every worktree of the clone shares it, and no push or fetch carries it.
+BATCH_REF=refs/batch-review/last
+
+# review_needed <tree>: now (high-risk files, or every change is gated), batch, or no.
+review_needed() {
+  if review_ignored_repo || is_reviewed "$ST" "$1" || [ "$(code_lines_changed "$base")" = 0 ]; then echo no
+  elif review_every_change || [ -n "$(high_risk_files "$base" "$1")" ]; then echo now
+  else echo batch
+  fi
+}
+
 cmd="${1:-status}"; [ $# -gt 0 ] && shift
 case "$cmd" in
   status)
@@ -44,9 +59,17 @@ case "$cmd" in
     reviewed=no; is_reviewed "$ST" "$tree" && reviewed=yes   # same rule as the Stop gate
     lines="$(code_lines_changed "$base")"
     printf 'branch=%s\nbase=%s\ntree=%s\nreviewed=%s\nround=%s\nmax_rounds=%s\ncode_lines_changed=%s\n' \
-      "$branch" "$base" "$tree" "$reviewed" "$round" "${ARFFORNIA_REVIEW_MAX_ROUNDS:-3}" "$lines"
+      "$branch" "$base" "$tree" "$reviewed" "$round" "$(review_max_rounds)" "$lines"
     parent_base >/dev/null && printf 'stacked_on=%s\n' "$(kv_get "$sd/review-base" ref)"
     [ "$reviewed" = no ] && df="$(deferral_file)" && printf 'deferred=%s\n' "$(kv_get "$df" reason)"
+    printf 'review_needed=%s\n' "$(review_needed "$tree")"
+    if main="$(git rev-parse --verify --quiet "refs/remotes/origin/$(default_branch)")"; then
+      if last="$(git rev-parse --verify --quiet "$BATCH_REF")"; then from="$last"
+      else last=never; from="$(git describe --tags --abbrev=0 "$main" 2>/dev/null || true)"
+      fi
+      printf 'batch_last=%s\nbatch_range=%s\nbatch_commits=%s\nbatch_code_lines=%s\n' "$last" "${from:+$from..}$main" \
+        "$(git rev-list --count "${from:+$from..}$main")" "$(code_lines_between "${from:-$(git hash-object -t tree /dev/null)}" "$main" || true)"
+    fi
     if [ "$round" -gt 0 ]; then
       printf 'mode=delta\nlast_snapshot=%s\nlast_counts=%s\n' "$(kv_get "$ST" commit)" "$(kv_get "$ST" counts)"
     else
@@ -133,6 +156,18 @@ EOF_NAMES
       '{type:"review", date:$d, branch:$b, base:$base, tree:$t, snapshot:$c, round:$r, level:$l, counts:$counts, blocking:$blk, findings:($f | map(. + {round:$r}))}' >> "$LOG"
     printf 'Recorded review round %s for %s (tree %s): %s\n' "$round" "$branch" "${tree:0:12}" "$counts"
     ;;
+  batch-done)
+    upto="${1:-}"; counts=""
+    [ "${2:-}" = --counts ] && counts="${3:-}"
+    [ -n "$upto" ] && [ -n "$counts" ] || die "usage: batch-done <commit> --counts \"Findings: ...\""
+    upto="$(git rev-parse --verify --quiet "$upto^{commit}")" || die "no such commit: $1"
+    git merge-base --is-ancestor "$upto" "refs/remotes/origin/$(default_branch)" 2>/dev/null || die "$1 is not on origin/$(default_branch)"
+    if last="$(git rev-parse --verify --quiet "$BATCH_REF")" && ! git merge-base --is-ancestor "$last" "$upto"; then
+      die "$1 is older than the last batch review (${last:0:12})"
+    fi
+    git -c user.name=arffornia -c user.email=harness@localhost update-ref --create-reflog -m "$counts" "$BATCH_REF" "$upto"
+    printf 'Batch review recorded up to %s: %s\n' "${upto:0:12}" "$counts"
+    ;;
   defer)
     reason=""
     while [ $# -gt 0 ]; do
@@ -178,6 +213,12 @@ EOF_NAMES
       jq -nrc --arg b "$branch" --arg t "$tree" --arg d "$(kv_get "$df" date)" --arg r "$(kv_get "$df" reason)" \
         '"<!-- arffornia-review-deferred v1 " + ({branch:$b, tree:$t, date:$d, reason:$r} | tojson | gsub("--"; "-\\u002d")) + " -->\n"'
     fi
+    if ! df="$(deferral_file)"; then
+      case "$(review_needed "$tree")" in
+        batch) printf '### Not reviewed yet: waits for the batch review\nNo independent review covers this tree. It touches no high-risk path, so it is reviewed with the rest of the default branch in the next batch.\n\n' ;;
+        now) printf '### Not reviewed: high-risk change\nNo independent review covers this tree, and it touches high-risk paths.\n\n' ;;
+      esac
+    fi
     [ -f "$LOG" ] || { printf 'No in-session review recorded on this branch.\n'; exit 0; }
     jq -rs --arg b "$branch" '
       [ .[] | select(.branch == $b) ] as $all
@@ -195,5 +236,5 @@ EOF_NAMES
                findings: ($f | map({round, id, severity, lens, path, title, label}))} | tojson | gsub("--"; "-\\u002d")) + " -->"
         end' "$LOG"
     ;;
-  *) die "unknown command $cmd (status | diff | base | record | defer | label | summary)" ;;
+  *) die "unknown command $cmd (status | diff | base | record | batch-done | defer | label | summary)" ;;
 esac

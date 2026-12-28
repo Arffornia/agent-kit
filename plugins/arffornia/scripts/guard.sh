@@ -55,6 +55,10 @@ check_generated() { # <abs path>
       block "the review record is only written by review-stamp.sh; a hand-written one claims a review that did not happen." \
         "run the arffornia:review skill, or \`review-stamp.sh defer --reason \"...\"\` when the orchestrator does the review." ;;
   esac
+  case "$p" in
+    */arffornia-harness/*/infra-merge.grant)
+      block "only the owner grants the right to merge on infra; a hand-written grant claims a consent that was not given." "$GRANT_HOW" ;;
+  esac
   case "$rel" in
     src/generated/*)
       block "src/generated/ is datagen output (NeoForge GatherDataEvent providers)." \
@@ -80,6 +84,24 @@ check_generated() { # <abs path>
 }
 
 # ---------- Bash ------------------------------------------------------------------------
+GRANT_HOW="ask the owner to type /arffornia:autorise-infra <n>h in this session, or say in your report what they should merge."
+GRANT_NOTE=""
+
+# check_grant_paths: no command may write the infra grant, the state directory it lives in, or run
+# what records it. Reading is fine, and so are git, gh and shellcheck (messages and sources name them).
+check_grant_paths() {
+  local s
+  case "$cmd_line" in *infra-merge.grant*|*arffornia-harness*|*owner-grant.sh*|*autorise-infra*) ;; *) return 0 ;; esac
+  while IFS= read -r s; do
+    seg_words "$s"
+    [ "${#SEG_WORDS[@]}" -gt 0 ] || { case "$s" in *infra-merge.grant*|*arffornia-harness*) ;; *) continue ;; esac; }
+    case "${SEG_WORDS[0]:-}" in git|gh|shellcheck) continue ;; esac
+    seg_modifies "$s" || [ "${#SEG_WORDS[@]}" -eq 0 ] || continue
+    block "this command names the infra merge grant (or the harness state that holds it) and may write it; only the owner grants that right." \
+      "$GRANT_HOW To edit the harness sources that name it, use the Edit or Write tool."
+  done <<<"$segs"
+}
+
 # The repo a git segment acts on: its -C dir, else the dir earlier `cd` segments moved to.
 git_here() { printf '%s' "${seg_git:-${seg_dir:-$(work_dir)}}"; }
 current_branch() { git -C "$(git_here)" symbolic-ref --quiet --short HEAD 2>/dev/null || true; }
@@ -270,8 +292,13 @@ check_segment() { # one simple command
           "use \`gh pr merge <n> -R <owner>/<repo>\` (allowed outside infra)." ;;
       *" pr merge "*|*"/merge "*|*"/merges "*)
         if is_infra_target "${words[@]}"; then
+          local granted
+          if [ "${words[1]:-} ${words[2]:-}" = "pr merge" ] && granted="$(infra_granted_until)"; then
+            GRANT_NOTE="The owner allowed gh pr merge on infra in this session until $(local_time "$granted"). infra's main goes straight to production: merge only what they asked for."
+            return 0
+          fi
           block "infra's main is synced by Argo CD straight to production; only the maintainer merges there." \
-            "open or update the PR and say in your report what the maintainer should merge."
+            "open or update the PR and $GRANT_HOW"
         fi ;;
     esac
     return 0
@@ -332,6 +359,7 @@ case "$tool" in
     cmd_line="$cmd"
     # Split on ; && || | and newlines; also look inside $( ) roughly by dropping the markers.
     segs="$(split_segments "$cmd")"
+    check_grant_paths
     seg_dir="$(work_dir)"
     while IFS= read -r seg; do
       check_segment "$seg"
@@ -344,6 +372,7 @@ case "$tool" in
     done <<EOF_DIRS
 $(bash_modified_dirs "$cmd" "$(work_dir)")
 EOF_DIRS
+    [ -z "$GRANT_NOTE" ] || emit_context PreToolUse "$GRANT_NOTE"
     ;;
   Edit|Write|MultiEdit|NotebookEdit)
     f="$(json_get .tool_input.file_path)"

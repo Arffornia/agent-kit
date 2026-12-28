@@ -8,12 +8,12 @@
 #  stop_hook_active=true it only re-runs if the tree changed since the last failure.
 #  It runs in the repo's nix dev shell (in_dev_shell, lib.sh). A red check in a checkout without
 #  node_modules or vendor names the install command, and re-runs once they are there.
-#  Review gate: when this session changed the work tree (vs the tree recorded at SessionStart or
-#  at the first edit), the branch changes at least ARFFORNIA_REVIEW_MIN_LINES lines of code
-#  (default 10; docs, lockfiles and generated files excluded) and the current tree has no review
-#  stamp, ask ONCE per tree state for the arffornia:review skill. Fixes after a review change the
-#  tree, so the next stop asks for a delta review; at most ARFFORNIA_REVIEW_MAX_ROUNDS rounds
-#  (default 3) per branch. A review deferred to the orchestrator (review-stamp.sh defer) lets a
+#  Review gate: when this session (or this subagent) changed high-risk files (high_risk_files, lib.sh),
+#  the branch changes at least ARFFORNIA_REVIEW_MIN_LINES lines of code (default 10; docs, lockfiles
+#  and generated files excluded) and the current tree has no review stamp, ask ONCE per tree state for
+#  the arffornia:review skill, at most ARFFORNIA_REVIEW_MAX_ROUNDS rounds (default 1) per branch.
+#  Any other change passes in silence and waits for the batch review of the default branch.
+#  ARFFORNIA_REVIEW_GATE=every asks for every change, up to 3 rounds. A review deferred to the orchestrator (review-stamp.sh defer) lets a
 #  subagent stop; the main agent is told once, and the tree stays unreviewed until a stamp.
 
 GATE_BLOCK=""
@@ -65,22 +65,32 @@ $GATE_BLOCK"
   return 0
 }
 
-# review_state: run in the repo after gate_prepare. Sets RG_LINES, RG_TREE.
+# review_state: run in the repo after gate_prepare. Sets RG_LINES, RG_TREE, RG_RISK (high-risk files).
 # Returns 0 = needs a review, 1 = no review needed, 2 = reviewed (stamp matches).
 review_state() {
-  local min="${ARFFORNIA_REVIEW_MIN_LINES:-10}" sf start delta
+  local min="${ARFFORNIA_REVIEW_MIN_LINES:-10}" sf start="" delta
+  RG_RISK=""
   [ "${ARFFORNIA_SKIP_REVIEW:-}" = "1" ] && return 1
+  review_ignored_repo && return 1
   RG_LINES="$(code_lines_changed "$base")"
   [ "${RG_LINES:-0}" -ge "$min" ] || return 1
   RG_TREE="$(snapshot_tree)" || return 1
   # A session that changed no code (questions, reading, reporting, a PROGRESS.md handoff) is
-  # never asked to review.
-  if sf="$(session_tree_file)" && [ -f "$sf" ]; then
-    start="$(cat "$sf")"
+  # never asked to review. A subagent answers only for what changed since its own first edit: the
+  # tree may hold other sessions' work.
+  start="$(agent_start_tree "$PWD")"
+  [ -z "$start" ] && sf="$(session_tree_file)" && [ -f "$sf" ] && start="$(cat "$sf")"
+  if [ -n "$start" ]; then
     [ "$start" = "$RG_TREE" ] && return 1
-    delta="$(code_lines_between "$start" "$RG_TREE")" && [ "$delta" = 0 ] && return 1
+    if delta="$(code_lines_between "$start" "$RG_TREE")"; then
+      [ "$delta" = 0 ] && return 1
+      [ "$delta" -lt "$RG_LINES" ] && RG_LINES="$delta"
+    fi
   fi
   is_reviewed "$sd/review-stamp" "$RG_TREE" && return 2
+  review_every_change && return 0
+  RG_RISK="$(high_risk_files "$base" "$RG_TREE" "$start")"
+  [ -n "$RG_RISK" ] || return 1
   return 0
 }
 
@@ -89,7 +99,8 @@ review_state() {
 # is per asker (main or a subagent id), so a subagent that ignores the request does not use up
 # the main agent's.
 review_gate() {
-  local root="${1:-}" asked="$sd/review-asked${2:+-$(safe_name "$2")}" cap="${ARFFORNIA_REVIEW_MAX_ROUNDS:-3}" rc=0 st branch round blocking what stack deferral where="" inside=""
+  local root="${1:-}" asked="$sd/review-asked${2:+-$(safe_name "$2")}" cap rc=0 st branch round blocking what why stack deferral where="" inside=""
+  cap="$(review_max_rounds)"
   review_state || rc=$?
   [ "$rc" = 1 ] && return 0
   if [ -n "$root" ]; then
@@ -106,7 +117,7 @@ review_gate() {
     if [ "${blocking:-0}" != "0" ] && [ "$(cat "$sd/review-blocking-told" 2>/dev/null || true)" != "$RG_TREE" ]; then
       printf '%s\n' "$RG_TREE" > "$sd/review-blocking-told"
       REVIEW_NOTE="${REVIEW_NOTE:+$REVIEW_NOTE
-}- ${where}The review of this tree confirmed $blocking blocking finding(s) and the tree has not changed since. Fix them (the next stop asks for a short delta review), or tell the user which ones you left open and why. Label each finding: bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/review-stamp.sh\" label <id> fixed|wrong|intended|noise."
+}- ${where}The review of this tree confirmed $blocking blocking finding(s) and the tree has not changed since. Fix them, each with a test that fails without the fix, or tell the user which ones you left open and why. Label each finding: bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/review-stamp.sh\" label <id> fixed|wrong|intended|noise."
     fi
     return 0
   fi
@@ -122,7 +133,7 @@ review_gate() {
   printf '%s\n' "$RG_TREE" > "$asked"
   if [ "$round" -ge "$cap" ]; then
     REVIEW_NOTE="${REVIEW_NOTE:+$REVIEW_NOTE
-}- ${where}Review round cap reached ($round/$cap on $branch): the changes made after the last review are not independently reviewed. Say so in your report (\"not re-reviewed after round $round\") and suggest splitting the change if it keeps moving."
+}- ${where}Review round cap reached ($round/$cap on $branch): the changes made after the last review are not independently reviewed. Say so in your report (\"not re-reviewed after round $round\"); the batch review covers them."
     return 0
   fi
   what="Run the arffornia:review skill now (in-session mode)$inside"
@@ -132,7 +143,12 @@ review_gate() {
     stack="$(stack_candidates | head -n 3 | tr '\n' ' ')"
     [ -n "$stack" ] && stack=" This branch contains commits of ${stack% }, not on the default branch. If it is stacked on one of them, first run \`bash \"$SCRIPTS_DIR/review-stamp.sh\" base origin/<parent>\` so that only its own change is counted and reviewed."
   fi
-  GATE_BLOCK="${where}Before handing back: this session changed code, the branch now differs from its base by $RG_LINES lines of code, and the current tree has no independent review.$stack The harness rule set by the repository owner (agent-kit GOLDEN_PRINCIPLES #9, docs/HARNESS.md) is that every such change gets one before hand-back, even when the prompt did not mention it. $what. It sends fresh finder and verifier subagents over the diff (they never saw this conversation), keeps only confirmed findings and writes a review stamp. Then fix the confirmed blocking and major findings, or explain in your report why not. If your brief forbids review agents or gives the review to the orchestrator, do not review and do not argue: run \`bash \"$SCRIPTS_DIR/review-stamp.sh\" defer --reason \"<the rule, quoted>\"\`$inside once, then stop. The pull request will say that no review took place. If the user asked for no review, they can set ARFFORNIA_SKIP_REVIEW=1."
+  if [ -n "$RG_RISK" ]; then
+    why="it touches high-risk paths: $(printf '%s\n' "$RG_RISK" | head -n 5 | tr '\n' ',' | sed 's/,$//; s/,/, /g'). The harness rule set by the repository owner (agent-kit GOLDEN_PRINCIPLES #9, docs/HARNESS.md) is that a high-risk change gets an independent review before hand-back, even when the prompt did not mention it"
+  else
+    why="ARFFORNIA_REVIEW_GATE=every asks for a review of every change"
+  fi
+  GATE_BLOCK="${where}Before handing back: this session changed $RG_LINES lines of code, the current tree has no independent review, and $why.$stack $what. It sends fresh finder subagents and one verifier over the diff (they never saw this conversation), keeps only confirmed findings and writes a review stamp. Then fix the confirmed blocking and major findings, or explain in your report why not. If your brief forbids review agents or gives the review to the orchestrator, do not review and do not argue: run \`bash \"$SCRIPTS_DIR/review-stamp.sh\" defer --reason \"<the rule, quoted>\"\`$inside once, then stop. The pull request will say that no review took place. If the user asked for no review, they can set ARFFORNIA_SKIP_REVIEW=1."
   return 0
 }
 

@@ -3,7 +3,7 @@
 GitHub Actions and hooks a repo copies to get the agent-kit v2 sensors. Copy, adapt the marked
 lines, open one PR. Every workflow uses `permissions: {}` or `contents: read` by default and
 grants more per job. **Everything here is deterministic: no model runs in CI, and no Anthropic
-API key or OAuth token is ever stored in GitHub.** The AI review happens at the end of the task,
+API key or OAuth token is ever stored in GitHub.** The AI review of a high-risk change happens at the end of the task,
 inside the agent's own session (`/arffornia:review`, gated by the plugin's Stop hook; see
 agent-kit `docs/HARNESS.md`). Scheduled agents run as Claude Code scheduled tasks on the
 maintainer's account (`automations/README.md`).
@@ -25,12 +25,12 @@ inside `make check`, so the repo's existing `ci.yml` already enforces them.
 An earlier draft of v2 shipped `claude-review.yml` (multi-agent review on every PR) and
 `claude-mention.yml` (`@claude` in issues). Both needed an `ANTHROPIC_API_KEY` or
 `CLAUDE_CODE_OAUTH_TOKEN` secret and posted on every PR. The maintainer chose instead: the agent
-that did the work reviews its own diff with independent subagents before it hands back or
-publishes, and the PR body carries the result (a findings list plus an
+that did the work has a high-risk diff reviewed by independent subagents before it hands back or
+publishes, everything else is reviewed by batch on `main`, and the PR body carries the result (a findings list plus an
 `<!-- arffornia-review v1 … -->` marker that the weekly `review-feedback` automation turns into
 eval cases). The same design ideas moved there: risk routing by `risk.yml` read from the base
-branch, parallel finders, independent verifiers with a quorum at high risk, confirmed findings
-only, severity ranking, a 3-round cap, and `fixed / wrong / intended / noise` labels.
+branch, at most 3 parallel finders, one independent verifier for all candidates, confirmed findings
+only, severity ranking, one round, and `fixed / wrong / intended / noise` labels.
 
 ## `risk.yml` (repo root)
 

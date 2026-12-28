@@ -182,6 +182,9 @@ touched_file() {
   a="${1-$(json_get .agent_id)}"; [ -n "$a" ] || a=main
   printf '%s/%s/%s.touched' "$(harness_state_base)" "$(safe_name "$sid")" "$(safe_name "$a")"
 }
+# local_time <epoch>: HH:MM in the machine's time zone.
+local_time() { date -d "@$1" '+%H:%M' 2>/dev/null || date -r "$1" '+%H:%M' 2>/dev/null || printf 'epoch %s' "$1"; }   # portable-ok
+
 # record_touched <dir>: append the repo root of <dir> to this agent's touched file (deduped).
 record_touched() {
   local root f

@@ -87,6 +87,7 @@ lint: ; $(if $(FILE),php -l $(FILE),composer validate)
 | Per-file feedback | `PostToolUse` hook | Format + lint the edited file, findings returned at once |
 | Verify gate | `Stop` + `SubagentStop` hooks | `make check` must pass before the agent or a subagent stops, in every repo it touched (cached per tree, in the repo's nix dev shell); docs and PROGRESS.md reminders |
 | End-of-task review | `Stop` hook review gate + `/arffornia:review` | The session changed high-risk paths (`risk.yml`: `deep` or `security`), no review stamp for the tree → the agent runs at most 3 finders and one verifier, confirmed findings only, one round. Everything else waits for the batch review of `main` (`/arffornia:review batch`). `review-stamp.sh defer` leaves it to the orchestrator, and the PR says "not reviewed" |
+| Quota | `PreToolUse` hook on Agent and Workflow | No new agent when the 5-hour quota is at 70% or more |
 | Agent length | `PostToolUse` hook | A subagent is told to wrap up at 60 tool calls and to stop at 100; never blocked |
 | Improvement loop | `prompt-signals.sh`, guard hint, `/arffornia:harness-feedback`, `/arffornia:learning-card` | Corrections and friction become `harness-feedback` issues with a patch; a weekly run makes the PR; state-of-the-art finds become learning cards |
 | Handoff | `PreCompact` + `SessionEnd` hooks, `templates/PROGRESS.md`, `templates/docs/exec-plans/` | State survives compaction and session ends; never auto-committed |

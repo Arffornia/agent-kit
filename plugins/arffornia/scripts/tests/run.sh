@@ -648,6 +648,20 @@ for i in 1 2 3 4; do al ""; done; [ -z "$OUT" ] && [ ! -e "$T/state/arffornia-ha
 unset ARFFORNIA_AGENT_CALLS_WARN ARFFORNIA_AGENT_CALLS_MAX
 printf '%0100d' 0 > "$T/state/arffornia-harness/al/d.calls"; al d; ctx | grep -q 'past the limit of 100' && ok "agent length: 60 and 100 by default" || ko "length default" "$OUT"
 
+# ---------- quota (quota.sh) ----------
+qs() { # <used %> <seconds until reset>: snapshot, then an Agent launch
+  printf '{"rate_limits":{"five_hour":{"used_percentage":%s,"resets_at":%s}}}' "$1" "$(( $(date +%s) + $2 ))" > "$T/usage.json"; q
+}
+q() { hook quota.sh '{"tool_name":"Agent","tool_input":{}}'; }
+export ARFFORNIA_USAGE_SNAPSHOT="$T/usage.json"
+qs 69.9 3600; [ "$RC" = 0 ] && ok "quota: an agent starts below the limit" || ko "quota below" "$ERR"
+qs 70 3600; [ "$RC" = 2 ] && printf '%s' "$ERR" | grep -q 'at 70% (limit for new agents: 70%). It resets at [0-9][0-9]:[0-9][0-9]' && ok "quota: blocked at the limit, with the reset time" || ko "quota at" "$RC $ERR"
+qs 99 -5; [ "$RC" = 0 ] && ok "quota: a snapshot of an ended window is ignored" || ko "quota stale" "$ERR"
+qs null 3600; r1=$RC; echo '{broken' > "$T/usage.json"; q; r2=$RC; rm "$T/usage.json"; q
+[ "$r1$r2$RC" = 000 ] && ok "quota: missing or unreadable snapshot allows" || ko "quota unreadable" "$r1 $r2 $RC"
+export ARFFORNIA_QUOTA_5H_MAX=95; qs 90 3600; [ "$RC" = 0 ] && ok "quota: ARFFORNIA_QUOTA_5H_MAX moves the limit" || ko "quota env" "$ERR"
+unset ARFFORNIA_QUOTA_5H_MAX ARFFORNIA_USAGE_SNAPSHOT
+
 # ---------- process hygiene (stop.sh, subagent-stop.sh) ----------
 H="$T/hyg"; mkdir -p "$H"
 # pid ppid etimes rss_kb in_session args. 100 = claude.
@@ -742,7 +756,7 @@ if [ -r /proc/self/environ ] && command -v ps >/dev/null; then
 fi
 
 # ---------- outside a repo ----------
-for s in session-start guard post-edit stop handoff issue-context prompt-signals agent-length; do
+for s in session-start guard post-edit stop handoff issue-context prompt-signals quota agent-length; do
   RC=0; printf '{"cwd":"/","tool_name":"Bash","tool_input":{"command":"ls"}}' | CLAUDE_PROJECT_DIR=/ bash "$S/$s.sh" >/dev/null 2>&1 || RC=$?
   [ "$RC" = 0 ] && ok "$s no-op outside a git repo" || ko "$s outside repo rc=$RC"
 done
